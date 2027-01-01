@@ -141,13 +141,102 @@ fn run_organize_internal(
     Ok(result)
 }
 
+fn is_orb_label(label: &str) -> bool {
+    label == "floating-icon" || label.starts_with("floating-icon-")
+}
+
+fn get_active_orb_label(app: &AppHandle) -> String {
+    app.try_state::<AppState>()
+        .and_then(|st| st.window_sync.lock().ok().and_then(|s| s.active_orb_label.clone()))
+        .unwrap_or_else(|| "floating-icon".to_string())
+}
+
+fn monitor_signature(window: &tauri::WebviewWindow) -> Option<(i32, i32, u32, u32)> {
+    window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .map(|m| (m.position().x, m.position().y, m.size().width, m.size().height))
+}
+
+/// 确保每个物理显示器上都有一只常驻悬浮小狗（主屏为 floating-icon，其余屏为 floating-icon-1..N）
+fn sync_orb_windows_for_monitors(app: &AppHandle) {
+    let Ok(monitors) = app.available_monitors() else {
+        return;
+    };
+
+    let primary_sig = app
+        .get_webview_window("floating-icon")
+        .and_then(|w| monitor_signature(&w));
+
+    let mut extra_idx = 1usize;
+    for mon in monitors {
+        let sig = (
+            mon.position().x,
+            mon.position().y,
+            mon.size().width,
+            mon.size().height,
+        );
+        if Some(sig) == primary_sig {
+            continue;
+        }
+        let label = format!("floating-icon-{}", extra_idx);
+        extra_idx += 1;
+
+        if app.get_webview_window(&label).is_some() {
+            continue;
+        }
+
+        let wa = mon.work_area();
+        let scale = mon.scale_factor().max(0.5);
+        let orb_w_px = (84.0 * scale).round() as i32;
+        let pad_px = (28.0 * scale).round() as i32;
+        let x = wa.position.x + wa.size.width as i32 - orb_w_px - pad_px;
+        let y = wa.position.y + (96.0 * scale).round() as i32;
+
+        if let Ok(extra_orb) = tauri::WebviewWindowBuilder::new(
+            app,
+            &label,
+            tauri::WebviewUrl::App("index.html?window=orb".into()),
+        )
+        .title("旺财守护 Orb")
+        .inner_size(84.0, 88.0)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(false)
+        .visible(true)
+        .build()
+        {
+            let _ = extra_orb.set_position(PhysicalPosition::new(x, y));
+            let _ = extra_orb.set_visible_on_all_workspaces(true);
+            #[cfg(target_os = "macos")]
+            enable_all_spaces_and_fullscreen_overlay(&extra_orb);
+        }
+    }
+
+    // 清理已拔出外接显示器遗留的多余悬浮小狗窗口
+    for stale_idx in extra_idx..=8 {
+        let stale_label = format!("floating-icon-{}", stale_idx);
+        if let Some(win) = app.get_webview_window(&stale_label) {
+            let _ = win.close();
+        }
+    }
+}
+
 /// 整理完成后的星辉庆祝动效（通知 3D 小狗开心庆祝 + 在小狗位置绽放星辉涟漪）
 fn trigger_organize_celebration(app: &AppHandle, moved_count: usize) {
     let _ = app.emit("organize-celebrate", moved_count);
 
     let app_clone = app.clone();
     std::thread::spawn(move || {
-        let Some(orb) = app_clone.get_webview_window("floating-icon") else {
+        let orb_label = get_active_orb_label(&app_clone);
+        let Some(orb) = app_clone
+            .get_webview_window(&orb_label)
+            .or_else(|| app_clone.get_webview_window("floating-icon"))
+        else {
             return;
         };
         let Some(trail_win) = app_clone.get_webview_window("trail-overlay") else {
@@ -588,7 +677,11 @@ fn schedule_orb_follow_trail(app: AppHandle) {
             return;
         };
         let _ = panel.emit("panel-drag", "settled");
-        let Some(orb) = app.get_webview_window("floating-icon") else {
+        let orb_label = get_active_orb_label(&app);
+        let Some(orb) = app
+            .get_webview_window(&orb_label)
+            .or_else(|| app.get_webview_window("floating-icon"))
+        else {
             return;
         };
         if !panel.is_visible().unwrap_or(false) {
@@ -781,12 +874,14 @@ fn schedule_orb_follow_trail(app: AppHandle) {
             std::thread::sleep(Duration::from_millis(8));
         }
 
-        if let Ok(mut cfg) = state.config.lock() {
-            cfg.orb_position = Some(WindowPosition {
-                x: target_x,
-                y: target_y,
-            });
-            let _ = state.save_config(&cfg);
+        if orb_label == "floating-icon" {
+            if let Ok(mut cfg) = state.config.lock() {
+                cfg.orb_position = Some(WindowPosition {
+                    x: target_x,
+                    y: target_y,
+                });
+                let _ = state.save_config(&cfg);
+            }
         }
 
         let _ = orb.emit(
@@ -811,7 +906,7 @@ fn schedule_orb_follow_trail(app: AppHandle) {
 }
 
 /// 在小狗停止拖动后，让展开的列表沿小狗拖动轨迹柔和滑行并停靠在小狗身旁
-fn schedule_panel_follow_trail(app: AppHandle) {
+fn schedule_panel_follow_trail(app: AppHandle, orb_label: String) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
@@ -828,7 +923,7 @@ fn schedule_panel_follow_trail(app: AppHandle) {
             return;
         }
 
-        let Some(orb) = app.get_webview_window("floating-icon") else {
+        let Some(orb) = app.get_webview_window(&orb_label) else {
             return;
         };
         let Some(panel) = app.get_webview_window("panel") else {
@@ -1010,9 +1105,12 @@ fn toggle_desktop_icons(app: AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn show_orb_context_menu(app: AppHandle) -> Result<(), String> {
-    let Some(orb) = app.get_webview_window("floating-icon") else {
-        return Err("找不到悬浮小狗窗口".to_string());
+fn show_orb_context_menu(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    let orb = if is_orb_label(window.label()) {
+        window
+    } else {
+        app.get_webview_window("floating-icon")
+            .ok_or_else(|| "找不到悬浮小狗窗口".to_string())?
     };
     let hidden = is_desktop_icons_hidden();
     let toggle_label = if hidden {
@@ -1105,18 +1203,46 @@ fn start_desktop_fs_watcher(app: AppHandle) {
     });
 }
 
-#[tauri::command]
-fn toggle_panel(app: AppHandle) -> Result<bool, String> {
+/// 全局唯一面板开关：同屏已展开则关闭；若在另一块屏幕点击小狗，则直接将唯一面板切到当前屏幕展开
+fn toggle_panel_for_orb(app: &AppHandle, clicked_orb_label: Option<&str>) -> Result<bool, String> {
+    sync_orb_windows_for_monitors(app);
+
     let panel = app
         .get_webview_window("panel")
         .ok_or_else(|| "找不到管理面板窗口".to_string())?;
 
+    let target_orb_label = clicked_orb_label
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| get_active_orb_label(app));
+
+    let orb_opt = app
+        .get_webview_window(&target_orb_label)
+        .or_else(|| app.get_webview_window("floating-icon"));
+
     if panel.is_visible().unwrap_or(false) {
-        panel.hide().map_err(|e| format!("隐藏面板失败: {}", e))?;
-        return Ok(false);
+        let same_monitor = match &orb_opt {
+            Some(orb) => monitor_signature(&panel) == monitor_signature(orb),
+            None => true,
+        };
+        // 通过快捷键/托盘触发，或在面板所在同屏再次点击小狗 -> 关闭面板
+        if clicked_orb_label.is_none() || same_monitor {
+            panel.hide().map_err(|e| format!("隐藏面板失败: {}", e))?;
+            return Ok(false);
+        }
+        // 在另一块屏幕点击小狗 -> 保持全局唯一面板，直接迁移到目标屏幕（若原屏处于全屏状态先复位）
+        if let Some(state) = app.try_state::<AppState>() {
+            let saved = state
+                .window_sync
+                .lock()
+                .ok()
+                .and_then(|mut s| s.saved_panel_bounds.take());
+            if let Some((_, _, w, h)) = saved {
+                let _ = panel.set_size(PhysicalSize::new(w, h));
+            }
+        }
     }
 
-    if let Some(orb) = app.get_webview_window("floating-icon") {
+    if let Some(orb) = orb_opt {
         if let (Ok(orb_pos), Ok(orb_size), Ok(panel_size)) =
             (orb.outer_position(), orb.outer_size(), panel.outer_size())
         {
@@ -1141,6 +1267,7 @@ fn toggle_panel(app: AppHandle) -> Result<bool, String> {
             if let Some(state) = app.try_state::<AppState>() {
                 state.anim_generation.fetch_add(1, Ordering::SeqCst);
                 if let Ok(mut sync) = state.window_sync.lock() {
+                    sync.active_orb_label = Some(orb.label().to_string());
                     sync.last_orb_pos = Some((orb_pos.x, orb_pos.y));
                     sync.last_panel_pos = Some((target_x, target_y));
                     sync.panel_trail.clear();
@@ -1156,6 +1283,16 @@ fn toggle_panel(app: AppHandle) -> Result<bool, String> {
     panel.show().map_err(|e| format!("显示面板失败: {}", e))?;
     let _ = panel.set_focus();
     Ok(true)
+}
+
+#[tauri::command]
+fn toggle_panel(app: AppHandle, window: tauri::WebviewWindow) -> Result<bool, String> {
+    let orb_label = if is_orb_label(window.label()) {
+        Some(window.label())
+    } else {
+        None
+    };
+    toggle_panel_for_orb(&app, orb_label)
 }
 
 #[tauri::command]
@@ -1221,7 +1358,7 @@ pub fn run() {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
                     if event.state == ShortcutState::Pressed {
-                        let _ = toggle_panel(app.clone());
+                        let _ = toggle_panel_for_orb(app, None);
                     }
                 })
                 .build(),
@@ -1269,7 +1406,7 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        let _ = toggle_panel(tray.app_handle().clone());
+                        let _ = toggle_panel_for_orb(tray.app_handle(), None);
                     }
                 });
 
@@ -1282,7 +1419,7 @@ pub fn run() {
             app.on_menu_event(|app_handle, event| {
                 match event.id().as_ref() {
                     "orb_toggle_panel" => {
-                        let _ = toggle_panel(app_handle.clone());
+                        let _ = toggle_panel_for_orb(app_handle, None);
                     }
                     "orb_organize" => {
                         if let Some(st) = app_handle.try_state::<AppState>() {
@@ -1344,6 +1481,9 @@ pub fn run() {
 
             app.manage(app_state);
 
+            // 为所有外接物理显示器各同步创建一只常驻悬浮小狗
+            sync_orb_windows_for_monitors(app.handle());
+
             // 启动 macOS 原生 FSEvents 实时监听桌面目录
             start_desktop_fs_watcher(app.handle().clone());
 
@@ -1357,9 +1497,11 @@ pub fn run() {
             };
 
             match (label, event) {
-                ("floating-icon", WindowEvent::Moved(pos)) => {
-                    if let Ok(mut cfg) = state.config.lock() {
-                        cfg.orb_position = Some(WindowPosition { x: pos.x, y: pos.y });
+                (lbl, WindowEvent::Moved(pos)) if is_orb_label(lbl) => {
+                    if lbl == "floating-icon" {
+                        if let Ok(mut cfg) = state.config.lock() {
+                            cfg.orb_position = Some(WindowPosition { x: pos.x, y: pos.y });
+                        }
                     }
 
                     let panel_visible = app_handle
@@ -1379,6 +1521,7 @@ pub fn run() {
                             if suppressed || !panel_visible {
                                 (false, false, false)
                             } else {
+                                sync.active_orb_label = Some(lbl.to_string());
                                 let drag_start = sync.orb_trail.is_empty();
                                 sync.panel_trail.clear();
                                 sync.active_source = Some(("floating-icon", now));
@@ -1455,7 +1598,7 @@ pub fn run() {
                             }
                         }
 
-                        schedule_panel_follow_trail(app_handle.clone());
+                        schedule_panel_follow_trail(app_handle.clone(), lbl.to_string());
                     }
                 }
                 ("panel", WindowEvent::Moved(pos)) => {
@@ -1554,7 +1697,7 @@ pub fn run() {
                         schedule_orb_follow_trail(app_handle.clone());
                     }
                 }
-                ("floating-icon" | "panel", WindowEvent::Focused(false)) => {
+                (lbl, WindowEvent::Focused(false)) if is_orb_label(lbl) || lbl == "panel" => {
                     if let Ok(cfg) = state.config.lock() {
                         let _ = state.save_config(&cfg);
                     }

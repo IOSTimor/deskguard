@@ -118,6 +118,7 @@ pub struct WindowSyncState {
     pub orb_trail: Vec<(i32, i32)>,
     pub last_panel_move_at: Option<Instant>,
     pub saved_panel_bounds: Option<(i32, i32, u32, u32)>,
+    pub active_orb_label: Option<String>,
 }
 
 pub struct AppState {
