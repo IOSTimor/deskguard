@@ -12,6 +12,7 @@ import {
   togglePanel,
 } from '../api/desktop';
 import { PuppyOrb3D, type PuppyGlidePose, type PuppyMood } from './PuppyOrb3D';
+import { playCharmingPuppyBark } from '../utils/puppyBark';
 import type { FileZone, OrbDropMode } from '../types';
 
 interface OrbGlidePayload {
@@ -45,6 +46,7 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
   const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
   const didDragRef = useRef<boolean>(false);
   const lastDragAtRef = useRef<number>(0);
+  const clickTimestampsRef = useRef<number[]>([]);
   const feedbackTimerRef = useRef<number | null>(null);
   const dockTimerRef = useRef<number | null>(null);
   const dropModeRef = useRef<OrbDropMode>('organize');
@@ -239,6 +241,18 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
       didDragRef.current = false;
       return;
     }
+
+    // 750ms 内连续点击 3 次触发迷人柴犬「汪汪~」叫声与开心摇尾彩蛋
+    const now = Date.now();
+    const recent = [...clickTimestampsRef.current.filter((t) => now - t <= 750), now];
+    if (recent.length >= 3) {
+      clickTimestampsRef.current = [];
+      playCharmingPuppyBark();
+      showFeedback('汪汪~');
+      return;
+    }
+    clickTimestampsRef.current = recent;
+
     if (isTauriRuntime()) {
       await togglePanel();
     } else {
