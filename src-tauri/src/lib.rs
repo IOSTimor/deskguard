@@ -21,6 +21,22 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 #[cfg(target_os = "macos")]
 use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
 
+/// 在 macOS 上开启全桌面空间与全屏应用上方辅助显示（切到全屏应用时也能直接显示且不跳回原桌面）
+#[cfg(target_os = "macos")]
+fn enable_all_spaces_and_fullscreen_overlay(window: &tauri::WebviewWindow) {
+    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+
+    if let Ok(ns_win_ptr) = window.ns_window() {
+        let ns_window = unsafe { &*(ns_win_ptr as *const NSWindow) };
+        let current = ns_window.collectionBehavior();
+        ns_window.setCollectionBehavior(
+            current
+                | NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary,
+        );
+    }
+}
+
 #[tauri::command]
 async fn scan_desktop(
     state: State<'_, AppState>,
@@ -1286,6 +1302,8 @@ pub fn run() {
             // 恢复悬浮图标上次位置，或放到屏幕右上角偏下位置；并开启跨桌面/全屏空间常驻可见
             if let Some(orb) = app.get_webview_window("floating-icon") {
                 let _ = orb.set_visible_on_all_workspaces(true);
+                #[cfg(target_os = "macos")]
+                enable_all_spaces_and_fullscreen_overlay(&orb);
                 let saved_pos = app_state
                     .config
                     .lock()
@@ -1305,17 +1323,22 @@ pub fn run() {
             if let Some(panel) = app.get_webview_window("panel") {
                 let _ = panel.set_visible_on_all_workspaces(true);
                 #[cfg(target_os = "macos")]
-                let _ = apply_vibrancy(
-                    &panel,
-                    NSVisualEffectMaterial::HudWindow,
-                    Some(NSVisualEffectState::Active),
-                    Some(20.0),
-                );
+                {
+                    enable_all_spaces_and_fullscreen_overlay(&panel);
+                    let _ = apply_vibrancy(
+                        &panel,
+                        NSVisualEffectMaterial::HudWindow,
+                        Some(NSVisualEffectState::Active),
+                        Some(20.0),
+                    );
+                }
             }
 
             // 星河轨道覆盖层默认完全鼠标穿透，绝不阻挡桌面点击与拖动
             if let Some(trail) = app.get_webview_window("trail-overlay") {
                 let _ = trail.set_visible_on_all_workspaces(true);
+                #[cfg(target_os = "macos")]
+                enable_all_spaces_and_fullscreen_overlay(&trail);
                 let _ = trail.set_ignore_cursor_events(true);
             }
 
