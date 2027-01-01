@@ -29,8 +29,6 @@ export const PuppyOrb3D: React.FC<PuppyOrb3DProps> = ({ mood, count, feedback, g
   const isMessy = count >= 12;
 
   const lift = isFlying && glidePose ? glidePose.lift : 0;
-  const shadowScale = Math.max(0.68, 1 - lift * 0.055);
-  const shadowOpacity = Math.max(0.28, 1 - lift * 0.11);
   const dynamicStyle: React.CSSProperties | undefined =
     isFlying && glidePose
       ? {
@@ -76,28 +74,12 @@ export const PuppyOrb3D: React.FC<PuppyOrb3DProps> = ({ mood, count, feedback, g
         isExcited ? 'puppy-state-excited' : '',
       ].join(' ')}
     >
-      {/* 飞行时的微弱珍珠雾晕（失重滑行氛围，停靠时自然消散） */}
-      <div
-        className="pointer-events-none absolute inset-1 rounded-full transition-opacity duration-300"
-        style={{
-          opacity: isFlying ? Math.min(0.75, 0.25 + lift * 0.1) : 0,
-          background:
-            'radial-gradient(circle, rgba(186, 230, 253, 0.34) 0%, rgba(167, 139, 250, 0.14) 48%, transparent 72%)',
-        }}
-      />
-
       <svg
         viewBox="0 0 120 128"
-        className="w-[72px] h-[76px] overflow-visible drop-shadow-[0_6px_14px_rgba(0,0,0,0.48)]"
+        className="w-[72px] h-[76px] overflow-visible"
         aria-hidden="true"
       >
         <defs>
-          {/* 3D 底部柔光阴影 */}
-          <radialGradient id="puppyGroundShadow" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#020617" stopOpacity="0.58" />
-            <stop offset="100%" stopColor="#020617" stopOpacity="0" />
-          </radialGradient>
-
           {/* 3D 头部主毛色渐变（暖柴犬金橙 + 顶光） */}
           <radialGradient id="puppyFurMain" cx="38%" cy="28%" r="70%">
             <stop offset="0%" stopColor="#FFE1A8" />
@@ -159,21 +141,6 @@ export const PuppyOrb3D: React.FC<PuppyOrb3DProps> = ({ mood, count, feedback, g
             <stop offset="100%" stopColor="#E7DAC5" />
           </linearGradient>
         </defs>
-
-        {/* 底部投影（飞行上浮时柔和收缩变淡，落位时沉稳贴地） */}
-        <ellipse
-          cx="60"
-          cy="121"
-          rx="38"
-          ry="7"
-          fill="url(#puppyGroundShadow)"
-          style={{
-            transformOrigin: '60px 121px',
-            transform: `scale(${shadowScale.toFixed(3)})`,
-            opacity: shadowOpacity,
-            transition: 'transform 160ms cubic-bezier(0.25, 1, 0.5, 1), opacity 160ms cubic-bezier(0.25, 1, 0.5, 1)',
-          }}
-        />
 
         {/* 摇摆的 3D 小尾巴（位于身体后方） */}
         <g className="puppy-tail" style={{ transformOrigin: '86px 82px' }}>
