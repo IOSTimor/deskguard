@@ -838,7 +838,7 @@ pub fn apply_launch_at_login(enabled: bool) -> Result<(), String> {
         return Err("无法获取用户主目录".to_string());
     };
     let agents_dir = home.join("Library/LaunchAgents");
-    let plist_path = agents_dir.join("com.mymac.desktidy.plist");
+    let plist_path = agents_dir.join("com.iostimor.deskguard.plist");
 
     if !enabled {
         if plist_path.exists() {
@@ -857,7 +857,7 @@ pub fn apply_launch_at_login(enabled: bool) -> Result<(), String> {
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.mymac.desktidy</string>
+    <string>com.iostimor.deskguard</string>
     <key>ProgramArguments</key>
     <array>
         <string>{}</string>

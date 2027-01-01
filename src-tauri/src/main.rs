@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    mymac_desk_tidy_lib::run()
+    deskguard_lib::run()
 }

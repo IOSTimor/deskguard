@@ -1214,7 +1214,7 @@ pub fn run() {
             let data_dir = app
                 .path()
                 .app_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("mymac-desk-tidy"));
+                .unwrap_or_else(|_| std::env::temp_dir().join("deskguard"));
             let app_state = AppState::load(data_dir);
 
             // 启动时按配置应用 Dock 隐藏策略
@@ -1558,7 +1558,7 @@ pub fn run() {
             hide_panel,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building MyMac Desk Tidy")
+        .expect("error while building DeskGuard")
         .run(|app_handle, event| {
             if let RunEvent::Exit = event {
                 if let Some(state) = app_handle.try_state::<AppState>() {

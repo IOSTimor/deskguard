@@ -1,12 +1,12 @@
 [package]
-name = "mymac-desk-tidy"
+name = "deskguard"
 version = "0.1.0"
-description = "macOS 桌面悬浮图标与文件整理工具"
-authors = ["MyMac"]
+description = "DeskGuard (旺财守护) — macOS 桌面与下载文件智能整理工具"
+authors = ["IOSTimor"]
 edition = "2021"
 
 [lib]
-name = "mymac_desk_tidy_lib"
+name = "deskguard_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

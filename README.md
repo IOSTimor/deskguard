@@ -4,20 +4,23 @@
 
 ## 终端一键安装（macOS）
 
+### 方式一：Homebrew 极简命令（推荐）
+
+```bash
+brew install --cask iostimor/tap/deskguard
+```
+
+- **更新**：`brew upgrade --cask deskguard`
+- **卸载**：`brew uninstall --cask deskguard`
+
+### 方式二：无 Homebrew 环境下使用脚本安装
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/IOSTimor/deskguard/main/install.sh | bash
 ```
 
-> 自动下载最新 GitHub Release 正式版 `.dmg`，安装到 `/Applications/旺财守护.app`，清除系统隔离属性并直接启动（Intel Mac 或无对应预编译包时自动回退源码构建）。
-
-- **从源码强制构建安装**：
-  ```bash
-  curl -fsSL https://raw.githubusercontent.com/IOSTimor/deskguard/main/install.sh | bash -s -- --from-source
-  ```
-- **一键卸载**：
-  ```bash
-  curl -fsSL https://raw.githubusercontent.com/IOSTimor/deskguard/main/install.sh | bash -s -- --uninstall
-  ```
+- **强制源码构建安装**：`curl -fsSL https://raw.githubusercontent.com/IOSTimor/deskguard/main/install.sh | bash -s -- --from-source`
+- **脚本卸载**：`curl -fsSL https://raw.githubusercontent.com/IOSTimor/deskguard/main/install.sh | bash -s -- --uninstall`
 
 ## 核心特性
 

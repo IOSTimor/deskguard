@@ -16,7 +16,9 @@ fi
 
 if [[ "${1:-}" == "--uninstall" ]]; then
   info "正在卸载 ${APP_NAME}..."
-  pkill -x mymac-desk-tidy 2>/dev/null || true
+  pkill -x deskguard 2>/dev/null || true
+  pkill -x deskguard 2>/dev/null || true
+pkill -x mymac-desk-tidy 2>/dev/null || true
   rm -rf "${TARGET_APP}"
   ok "已卸载 ${TARGET_APP}"
   exit 0
@@ -48,7 +50,9 @@ install_from_source() {
   BUILT_APP="${TMP_DIR}/src/src-tauri/target/release/bundle/macos/${APP_NAME}"
   [[ -d "${BUILT_APP}" ]] || err "构建完成但未找到 ${BUILT_APP}"
 
-  pkill -x mymac-desk-tidy 2>/dev/null || true
+  pkill -x deskguard 2>/dev/null || true
+  pkill -x deskguard 2>/dev/null || true
+pkill -x mymac-desk-tidy 2>/dev/null || true
   rm -rf "${TARGET_APP}"
   cp -R "${BUILT_APP}" "${TARGET_APP}"
   xattr -cr "${TARGET_APP}" 2>/dev/null || true
@@ -97,6 +101,7 @@ FOUND_APP="$(find "${MOUNT_POINT}" -maxdepth 2 -name "*.app" -print -quit)"
 [[ -n "${FOUND_APP}" && -d "${FOUND_APP}" ]] || err "安装包中未找到 .app 文件。"
 
 info "正在安装到 ${TARGET_APP}..."
+pkill -x deskguard 2>/dev/null || true
 pkill -x mymac-desk-tidy 2>/dev/null || true
 sleep 0.3
 rm -rf "${TARGET_APP}"
