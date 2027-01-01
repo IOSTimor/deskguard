@@ -42,6 +42,7 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
 
   const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
   const didDragRef = useRef<boolean>(false);
+  const lastDragAtRef = useRef<number>(0);
   const feedbackTimerRef = useRef<number | null>(null);
   const dockTimerRef = useRef<number | null>(null);
   const activeScopeRef = useRef<{ zone: FileZone; tab: 'normal' | 'protected' }>({
@@ -190,8 +191,9 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
 
     const dx = e.clientX - pointerStartRef.current.x;
     const dy = e.clientY - pointerStartRef.current.y;
-    if (Math.hypot(dx, dy) >= 5) {
+    if (Math.hypot(dx, dy) >= 8) {
       didDragRef.current = true;
+      lastDragAtRef.current = Date.now();
       pointerStartRef.current = null;
       if (isTauriRuntime()) {
         try {
@@ -203,12 +205,15 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
     }
   };
 
-  const handlePointerUp = async () => {
-    const wasClick = pointerStartRef.current !== null && !didDragRef.current;
+  const handlePointerUp = () => {
     pointerStartRef.current = null;
-    didDragRef.current = false;
+  };
 
-    if (!wasClick) return;
+  const handleClick = async () => {
+    if (didDragRef.current || Date.now() - lastDragAtRef.current < 220) {
+      didDragRef.current = false;
+      return;
+    }
     if (isTauriRuntime()) {
       await togglePanel();
     } else {
@@ -233,6 +238,7 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onClick={handleClick}
         onContextMenu={(e) => {
           e.preventDefault();
           void showOrbContextMenu();

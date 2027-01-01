@@ -1283,8 +1283,9 @@ pub fn run() {
                 }
             });
 
-            // 恢复悬浮图标上次位置，或放到屏幕右上角偏下位置
+            // 恢复悬浮图标上次位置，或放到屏幕右上角偏下位置；并开启跨桌面/全屏空间常驻可见
             if let Some(orb) = app.get_webview_window("floating-icon") {
+                let _ = orb.set_visible_on_all_workspaces(true);
                 let saved_pos = app_state
                     .config
                     .lock()
@@ -1301,8 +1302,9 @@ pub fn run() {
             }
 
             // 为展开面板启用 macOS 原生深邃磨砂玻璃材质（NSVisualEffectView HudWindow，与 Spotlight/控制中心一致）
-            #[cfg(target_os = "macos")]
             if let Some(panel) = app.get_webview_window("panel") {
+                let _ = panel.set_visible_on_all_workspaces(true);
+                #[cfg(target_os = "macos")]
                 let _ = apply_vibrancy(
                     &panel,
                     NSVisualEffectMaterial::HudWindow,
@@ -1313,6 +1315,7 @@ pub fn run() {
 
             // 星河轨道覆盖层默认完全鼠标穿透，绝不阻挡桌面点击与拖动
             if let Some(trail) = app.get_webview_window("trail-overlay") {
+                let _ = trail.set_visible_on_all_workspaces(true);
                 let _ = trail.set_ignore_cursor_events(true);
             }
 
