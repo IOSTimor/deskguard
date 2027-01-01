@@ -21,7 +21,7 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 #[cfg(target_os = "macos")]
 use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
 
-/// 在 macOS 上开启全桌面空间与全屏应用上方辅助显示（切到全屏应用时也能直接显示且不跳回原桌面）
+/// 在 macOS 上为悬浮小狗/星河层开启全桌面空间与全屏应用上方常驻显示
 #[cfg(target_os = "macos")]
 fn enable_all_spaces_and_fullscreen_overlay(window: &tauri::WebviewWindow) {
     use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
@@ -30,11 +30,44 @@ fn enable_all_spaces_and_fullscreen_overlay(window: &tauri::WebviewWindow) {
         let ns_window = unsafe { &*(ns_win_ptr as *const NSWindow) };
         let current = ns_window.collectionBehavior();
         ns_window.setCollectionBehavior(
-            current
+            (current & !NSWindowCollectionBehavior::MoveToActiveSpace)
                 | NSWindowCollectionBehavior::CanJoinAllSpaces
                 | NSWindowCollectionBehavior::FullScreenAuxiliary,
         );
     }
+}
+
+/// 在 macOS 上为管理面板设置单空间独占 + 唤起时自动迁移至当前活跃空间（不重复出现在其他桌面）
+#[cfg(target_os = "macos")]
+fn enable_move_to_active_space(window: &tauri::WebviewWindow) {
+    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+
+    if let Ok(ns_win_ptr) = window.ns_window() {
+        let ns_window = unsafe { &*(ns_win_ptr as *const NSWindow) };
+        let current = ns_window.collectionBehavior();
+        ns_window.setCollectionBehavior(
+            (current & !NSWindowCollectionBehavior::CanJoinAllSpaces)
+                | NSWindowCollectionBehavior::MoveToActiveSpace
+                | NSWindowCollectionBehavior::FullScreenAuxiliary,
+        );
+    }
+}
+
+/// 检查窗口当前是否正显示在用户所处的 macOS 活跃桌面空间中
+#[cfg(target_os = "macos")]
+fn is_window_on_active_space(window: &tauri::WebviewWindow) -> bool {
+    use objc2_app_kit::NSWindow;
+
+    window
+        .ns_window()
+        .ok()
+        .map(|ptr| unsafe { (&*(ptr as *const NSWindow)).isOnActiveSpace() })
+        .unwrap_or(true)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_window_on_active_space(_window: &tauri::WebviewWindow) -> bool {
+    true
 }
 
 #[tauri::command]
@@ -1220,16 +1253,20 @@ fn toggle_panel_for_orb(app: &AppHandle, clicked_orb_label: Option<&str>) -> Res
         .or_else(|| app.get_webview_window("floating-icon"));
 
     if panel.is_visible().unwrap_or(false) {
+        let on_active_space = is_window_on_active_space(&panel);
         let same_monitor = match &orb_opt {
             Some(orb) => monitor_signature(&panel) == monitor_signature(orb),
             None => true,
         };
-        // 通过快捷键/托盘触发，或在面板所在同屏再次点击小狗 -> 关闭面板
-        if clicked_orb_label.is_none() || same_monitor {
+        // 仅当面板正显示在当前活跃桌面空间且在同一物理屏幕时，再次点击才关闭；否则将这唯一面板迁移至当前空间/屏幕
+        if on_active_space && (clicked_orb_label.is_none() || same_monitor) {
             panel.hide().map_err(|e| format!("隐藏面板失败: {}", e))?;
             return Ok(false);
         }
-        // 在另一块屏幕点击小狗 -> 保持全局唯一面板，直接迁移到目标屏幕（若原屏处于全屏状态先复位）
+        // 跨桌面空间或跨物理屏幕唤起 -> 先短暂隐藏再在当前活跃空间重新展示，确保 MoveToActiveSpace 生效且全局只有一个面板
+        if !on_active_space {
+            let _ = panel.hide();
+        }
         if let Some(state) = app.try_state::<AppState>() {
             let saved = state
                 .window_sync
@@ -1456,12 +1493,12 @@ pub fn run() {
                 }
             }
 
-            // 为展开面板启用 macOS 原生深邃磨砂玻璃材质（NSVisualEffectView HudWindow，与 Spotlight/控制中心一致）
+            // 为展开面板启用 macOS 原生深邃磨砂玻璃材质，并设为单空间独占（仅在唤起的当前桌面展示，切屏不重复出现）
             if let Some(panel) = app.get_webview_window("panel") {
-                let _ = panel.set_visible_on_all_workspaces(true);
+                let _ = panel.set_visible_on_all_workspaces(false);
                 #[cfg(target_os = "macos")]
                 {
-                    enable_all_spaces_and_fullscreen_overlay(&panel);
+                    enable_move_to_active_space(&panel);
                     let _ = apply_vibrancy(
                         &panel,
                         NSVisualEffectMaterial::HudWindow,
