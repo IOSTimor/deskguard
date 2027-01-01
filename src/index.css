@@ -62,15 +62,46 @@
     box-shadow 220ms cubic-bezier(0.25, 1, 0.5, 1);
 }
 
-/* 面板外框常驻柔和流光循环（对称羽化渐变，零硬切边，纯 GPU 合成） */
-.apple-glass-panel::before {
-  content: "";
+/* 纯 GPU transform:rotate() 流光外框（0% CPU 主线程重绘，120fps 锁帧） */
+@keyframes gpu-orbit-spin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+.panel-orbit-border {
   position: absolute;
   inset: 0;
   border-radius: inherit;
   padding: 1.5px;
+  pointer-events: none;
+  z-index: 45;
+  overflow: hidden;
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  contain: strict;
+}
+
+.panel-orbit-spinner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 220vmax;
+  height: 220vmax;
+  opacity: 0.88;
+  will-change: transform;
+  animation: gpu-orbit-spin 5.4s linear infinite;
   background: conic-gradient(
-    from var(--star-angle),
+    from 0deg,
     transparent 0deg,
     transparent 110deg,
     rgba(167, 139, 250, 0.28) 170deg,
@@ -80,23 +111,11 @@
     rgba(167, 139, 250, 0.20) 332deg,
     transparent 360deg
   );
-  -webkit-mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  mask-composite: exclude;
-  pointer-events: none;
-  z-index: 45;
-  opacity: 0.88;
-  animation: star-border-orbit 4.6s linear infinite;
 }
 
-.apple-glass-panel.panel-dragging::before {
+.apple-glass-panel.panel-dragging .panel-orbit-spinner {
   opacity: 1;
-  animation-duration: 2.2s;
+  animation-duration: 2.4s;
 }
 
 /* 4 套流光主题皮肤：星河极光（默认）/ 冰川银白 / 日落琥珀 / 专注极简 */
@@ -107,9 +126,9 @@
     linear-gradient(168deg, rgba(14, 18, 24, 0.56) 0%, rgba(10, 14, 20, 0.72) 100%);
 }
 
-.apple-glass-panel.theme-glacier::before {
+.apple-glass-panel.theme-glacier .panel-orbit-spinner {
   background: conic-gradient(
-    from var(--star-angle),
+    from 0deg,
     transparent 0deg,
     transparent 110deg,
     rgba(203, 213, 225, 0.28) 170deg,
@@ -128,9 +147,9 @@
     linear-gradient(168deg, rgba(18, 14, 14, 0.58) 0%, rgba(12, 10, 12, 0.74) 100%);
 }
 
-.apple-glass-panel.theme-amber::before {
+.apple-glass-panel.theme-amber .panel-orbit-spinner {
   background: conic-gradient(
-    from var(--star-angle),
+    from 0deg,
     transparent 0deg,
     transparent 110deg,
     rgba(251, 146, 60, 0.28) 170deg,
@@ -142,13 +161,15 @@
   );
 }
 
-.apple-glass-panel.theme-minimal::before {
-  opacity: 0;
-  animation: none;
-}
-
+.apple-glass-panel.theme-minimal .panel-orbit-border,
 .apple-glass-panel.theme-minimal .panel-frame-stars {
   display: none;
+}
+
+/* 弹窗打开时暂停底层外框流光与星尘动画，确保弹窗内滚动满帧丝滑 */
+.apple-glass-panel.panel-modal-open .panel-orbit-spinner,
+.apple-glass-panel.panel-modal-open .panel-frame-star {
+  animation-play-state: paused;
 }
 
 /* 大面板外框常驻星星呼吸闪烁（错峰 GPU 合成，不拦截点击） */
@@ -298,70 +319,26 @@
   }
 }
 
+/* 悬停柔光边框：零 @property 软重绘、零 filter:blur 离屏开销，纯轻量级硬件合成 */
 .starlight-hover-card {
   position: relative;
-  isolation: isolate;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 160ms ease;
 }
 
-/* 悬停柔和流光边框：对称羽化渐变（零硬切边）+ 5.2s 舒缓匀速循环 */
-.starlight-hover-card::before,
-.starlight-hover-card::after {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  border-radius: inherit;
-  padding: 1.25px;
-  background: conic-gradient(
-    from var(--star-angle),
-    transparent 0deg,
-    transparent 120deg,
-    rgba(167, 139, 250, 0.22) 175deg,
-    rgba(125, 211, 252, 0.52) 225deg,
-    rgba(240, 249, 255, 0.76) 258deg,
-    rgba(254, 240, 138, 0.44) 292deg,
-    rgba(167, 139, 250, 0.16) 328deg,
-    transparent 360deg
-  );
-  -webkit-mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  mask-composite: exclude;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 280ms cubic-bezier(0.25, 1, 0.5, 1);
+.starlight-hover-card:hover {
+  border-color: rgba(186, 230, 253, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 0 0 1px rgba(125, 211, 252, 0.12);
 }
 
-.starlight-hover-card::before {
-  z-index: 2;
-}
-
-/* 外层柔雾光晕：与边框完全同频旋转，柔化边缘 */
-.starlight-hover-card::after {
-  filter: blur(4px);
-  z-index: 1;
-}
-
-.starlight-hover-card:hover::before {
-  opacity: 0.9;
-  animation: star-border-orbit 3.4s linear infinite;
-}
-
-.starlight-hover-card:hover::after {
-  opacity: 0.5;
-  animation: star-border-orbit 3.4s linear infinite;
-}
-
-/* 边角星尘粒子容器：平时彻底暂停动画，仅在 hover 时激活，避免百行列表空转 GPU */
+/* 边角星尘粒子容器：平时彻底暂停动画，仅在 hover 时激活 */
 .corner-stardust {
   position: absolute;
   inset: 0;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 260ms cubic-bezier(0.25, 1, 0.5, 1);
+  transition: opacity 180ms ease;
   z-index: 3;
 }
 
@@ -455,13 +432,12 @@
 .apple-glass-modal {
   background:
     radial-gradient(ellipse 90% 45% at 50% 0%, rgba(255, 255, 255, 0.08) 0%, transparent 60%),
-    var(--bg-modal);
-  backdrop-filter: blur(28px) saturate(180%);
-  -webkit-backdrop-filter: blur(28px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.20);
+    rgba(16, 18, 25, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 24px 64px rgba(0, 0, 0, 0.58);
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 20px 52px rgba(0, 0, 0, 0.62);
+  contain: layout style;
 }
 
 /* 极简滚动条 */

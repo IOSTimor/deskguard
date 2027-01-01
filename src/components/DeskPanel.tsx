@@ -125,71 +125,62 @@ function isModifiedToday(unixSec: number): boolean {
   return unixSec * 1000 >= startOfToday;
 }
 
-/** 大面板外框常驻星星闪烁层（沿四角与四边分布，与星河循环流光边框呼应） */
+/** 大面板外框常驻星星闪烁层（无 drop-shadow 离屏滤镜，纯 GPU transform+opacity 合成） */
 const PanelFrameStars: React.FC = () => (
   <div className="panel-frame-stars" aria-hidden="true">
-    {/* 左上角四芒星 */}
     <svg
       viewBox="0 0 14 14"
-      className="panel-frame-star w-3 h-3 top-1.5 left-1.5 text-sky-200 drop-shadow-[0_0_6px_rgba(125,211,252,0.85)]"
+      className="panel-frame-star w-3 h-3 top-1.5 left-1.5 text-sky-200"
       style={{ '--dur': '2.8s', '--delay': '0s' } as React.CSSProperties}
     >
       <path d="M7 0L8.4 5.6L14 7L8.4 8.4L7 14L5.6 8.4L0 7L5.6 5.6Z" fill="currentColor" />
     </svg>
-    {/* 顶部偏左星尘 */}
     <span
-      className="panel-frame-star w-1.5 h-1.5 rounded-full top-1 left-[30%] bg-white/95 shadow-[0_0_8px_rgba(240,249,255,0.95)]"
+      className="panel-frame-star w-1.5 h-1.5 rounded-full top-1 left-[30%] bg-white/95"
       style={{ '--dur': '3.4s', '--delay': '0.9s' } as React.CSSProperties}
     />
-    {/* 顶部偏右暖金星芒 */}
     <svg
       viewBox="0 0 12 12"
-      className="panel-frame-star w-2.5 h-2.5 top-1 right-[24%] text-amber-100 drop-shadow-[0_0_6px_rgba(254,240,138,0.85)]"
+      className="panel-frame-star w-2.5 h-2.5 top-1 right-[24%] text-amber-100"
       style={{ '--dur': '3.1s', '--delay': '1.6s' } as React.CSSProperties}
     >
       <path d="M6 0L7.2 4.8L12 6L7.2 7.2L6 12L4.8 7.2L0 6L4.8 4.8Z" fill="currentColor" />
     </svg>
-    {/* 右上角星芒 */}
     <svg
       viewBox="0 0 14 14"
-      className="panel-frame-star w-3 h-3 top-1.5 right-1.5 text-violet-200 drop-shadow-[0_0_6px_rgba(196,181,253,0.9)]"
+      className="panel-frame-star w-3 h-3 top-1.5 right-1.5 text-violet-200"
       style={{ '--dur': '2.9s', '--delay': '0.4s' } as React.CSSProperties}
     >
       <path d="M7 0L8.4 5.6L14 7L8.4 8.4L7 14L5.6 8.4L0 7L5.6 5.6Z" fill="currentColor" />
     </svg>
-    {/* 右侧中段星尘 */}
     <svg
       viewBox="0 0 12 12"
-      className="panel-frame-star w-2.5 h-2.5 top-[42%] right-1 text-sky-100 drop-shadow-[0_0_6px_rgba(186,230,253,0.85)]"
+      className="panel-frame-star w-2.5 h-2.5 top-[42%] right-1 text-sky-100"
       style={{ '--dur': '3.6s', '--delay': '2.1s' } as React.CSSProperties}
     >
       <path d="M6 0L7.2 4.8L12 6L7.2 7.2L6 12L4.8 7.2L0 6L4.8 4.8Z" fill="currentColor" />
     </svg>
-    {/* 右下角星芒 */}
     <svg
       viewBox="0 0 14 14"
-      className="panel-frame-star w-3 h-3 bottom-1.5 right-1.5 text-sky-200 drop-shadow-[0_0_6px_rgba(125,211,252,0.85)]"
+      className="panel-frame-star w-3 h-3 bottom-1.5 right-1.5 text-sky-200"
       style={{ '--dur': '3.0s', '--delay': '1.2s' } as React.CSSProperties}
     >
       <path d="M7 0L8.4 5.6L14 7L8.4 8.4L7 14L5.6 8.4L0 7L5.6 5.6Z" fill="currentColor" />
     </svg>
-    {/* 底部偏左暖金星尘 */}
     <span
-      className="panel-frame-star w-1.5 h-1.5 rounded-full bottom-1 left-[38%] bg-amber-100/95 shadow-[0_0_8px_rgba(254,240,138,0.9)]"
+      className="panel-frame-star w-1.5 h-1.5 rounded-full bottom-1 left-[38%] bg-amber-100/95"
       style={{ '--dur': '3.5s', '--delay': '0.5s' } as React.CSSProperties}
     />
-    {/* 左下角星芒 */}
     <svg
       viewBox="0 0 14 14"
-      className="panel-frame-star w-3 h-3 bottom-1.5 left-1.5 text-violet-200 drop-shadow-[0_0_6px_rgba(196,181,253,0.85)]"
+      className="panel-frame-star w-3 h-3 bottom-1.5 left-1.5 text-violet-200"
       style={{ '--dur': '3.2s', '--delay': '1.8s' } as React.CSSProperties}
     >
       <path d="M7 0L8.4 5.6L14 7L8.4 8.4L7 14L5.6 8.4L0 7L5.6 5.6Z" fill="currentColor" />
     </svg>
-    {/* 左侧中段微光星尘 */}
     <svg
       viewBox="0 0 12 12"
-      className="panel-frame-star w-2.5 h-2.5 top-[58%] left-1 text-white/95 drop-shadow-[0_0_6px_rgba(224,242,254,0.85)]"
+      className="panel-frame-star w-2.5 h-2.5 top-[58%] left-1 text-white/95"
       style={{ '--dur': '3.7s', '--delay': '2.4s' } as React.CSSProperties}
     >
       <path d="M6 0L7.2 4.8L12 6L7.2 7.2L6 12L4.8 7.2L0 6L4.8 4.8Z" fill="currentColor" />
@@ -197,32 +188,32 @@ const PanelFrameStars: React.FC = () => (
   </div>
 );
 
-/** 卡片边角星尘粒子（hover 时呼吸式柔和微闪，与柔雾流光边框自然融合） */
+/** 卡片边角星尘粒子（hover 时呼吸式柔和微闪，无离屏滤镜开销） */
 const CornerStardust: React.FC = () => (
   <div className="corner-stardust" aria-hidden="true">
     <svg
       viewBox="0 0 12 12"
-      className="corner-star-dot w-2 h-2 -top-0.5 -left-0.5 text-sky-200/90 drop-shadow-[0_0_5px_rgba(125,211,252,0.65)]"
+      className="corner-star-dot w-2 h-2 -top-0.5 -left-0.5 text-sky-200/90"
       style={{ '--dx': '-1.5px', '--dy': '-1.5px', '--dur': '2.2s', '--delay': '0s' } as React.CSSProperties}
     >
       <path d="M6 0L7.3 4.7L12 6L7.3 7.3L6 12L4.7 7.3L0 6L4.7 4.7Z" fill="currentColor" />
     </svg>
     <svg
       viewBox="0 0 12 12"
-      className="corner-star-dot w-2 h-2 -top-0.5 right-2 text-amber-100/85 drop-shadow-[0_0_5px_rgba(254,240,138,0.55)]"
+      className="corner-star-dot w-2 h-2 -top-0.5 right-2 text-amber-100/85"
       style={{ '--dx': '1.5px', '--dy': '-1.5px', '--dur': '2.6s', '--delay': '0.6s' } as React.CSSProperties}
     >
       <path d="M6 0L7.3 4.7L12 6L7.3 7.3L6 12L4.7 7.3L0 6L4.7 4.7Z" fill="currentColor" />
     </svg>
     <svg
       viewBox="0 0 12 12"
-      className="corner-star-dot w-2 h-2 -bottom-0.5 -right-0.5 text-violet-200/90 drop-shadow-[0_0_5px_rgba(196,181,253,0.65)]"
+      className="corner-star-dot w-2 h-2 -bottom-0.5 -right-0.5 text-violet-200/90"
       style={{ '--dx': '1.5px', '--dy': '1.5px', '--dur': '2.4s', '--delay': '1.1s' } as React.CSSProperties}
     >
       <path d="M6 0L7.3 4.7L12 6L7.3 7.3L6 12L4.7 7.3L0 6L4.7 4.7Z" fill="currentColor" />
     </svg>
     <span
-      className="corner-star-dot w-1 h-1 rounded-full bottom-1 left-1.5 bg-white/85 shadow-[0_0_6px_rgba(186,230,253,0.75)]"
+      className="corner-star-dot w-1 h-1 rounded-full bottom-1 left-1.5 bg-white/85"
       style={{ '--dx': '-1.5px', '--dy': '1px', '--dur': '2.7s', '--delay': '1.5s' } as React.CSSProperties}
     />
   </div>
@@ -526,6 +517,7 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
   const dockStatusDotRef = useRef<HTMLSpanElement | null>(null);
   const dockStatusTextRef = useRef<HTMLSpanElement | null>(null);
   const loadSeqRef = useRef<number>(0);
@@ -1364,12 +1356,24 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
     }
   };
 
+  const hasModalOpen =
+    showDiskCleanup ||
+    Boolean(preview) ||
+    showProtectionModal ||
+    Boolean(quickLookItem) ||
+    Boolean(pendingTrashItem) ||
+    pendingBatchTrash.length > 0;
+
   return (
     <div
       className={`relative w-full h-full flex rounded-[var(--radius-lg)] apple-glass-panel theme-${activeTheme} text-[var(--text-primary)] overflow-hidden ${
         isPanelDragging ? 'panel-dragging' : ''
-      }`}
+      } ${hasModalOpen ? 'panel-modal-open' : ''}`}
     >
+      {/* 纯 GPU transform:rotate() 常驻流光外框（0% 主线程重绘） */}
+      <div className="panel-orbit-border" aria-hidden="true">
+        <div className="panel-orbit-spinner" />
+      </div>
       {/* 拖动时的顶部液态星光流束 / 加载中的细流光进度条 */}
       {(isPanelDragging || loading) && <div className="panel-drag-beam" />}
       {/* 大面板外框常驻星星闪烁点缀 */}
@@ -2221,7 +2225,14 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
       <div className="relative flex-1 min-h-0 overflow-hidden">
         <div
           ref={scrollContainerRef}
-          onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+          onScroll={(e) => {
+            const nextTop = e.currentTarget.scrollTop;
+            if (scrollRafRef.current !== null) return;
+            scrollRafRef.current = window.requestAnimationFrame(() => {
+              scrollRafRef.current = null;
+              setScrollTop(nextTop);
+            });
+          }}
           style={{ contain: 'strict' }}
           className="w-full h-full overflow-y-auto custom-scrollbar px-3.5 pb-6"
         >
@@ -2620,7 +2631,7 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
 
       {/* 移至废纸篓二次确认弹窗 */}
       {pendingTrashItem && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 rounded-[var(--radius-lg)]">
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/58 p-4 rounded-[var(--radius-lg)]">
           <div className="w-full max-w-[310px] apple-glass-modal rounded-[var(--radius-lg)] overflow-hidden text-[var(--text-primary)]">
             <div className="px-5 py-4 flex items-start gap-3">
               <div className="w-8 h-8 rounded-[10px] bg-[var(--accent-danger-bg)] flex items-center justify-center shrink-0 mt-0.5">

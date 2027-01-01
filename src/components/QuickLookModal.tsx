@@ -41,7 +41,7 @@ export const QuickLookModal: React.FC<QuickLookModalProps> = ({
   return (
     <div
       onClick={onClose}
-      className="absolute inset-0 z-40 flex items-center justify-center bg-black/60 backdrop-blur-md p-4 rounded-[var(--radius-lg)]"
+      className="absolute inset-0 z-40 flex items-center justify-center bg-black/62 p-4 rounded-[var(--radius-lg)]"
     >
       <div
         onClick={(e) => e.stopPropagation()}

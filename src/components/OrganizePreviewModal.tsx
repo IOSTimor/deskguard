@@ -26,7 +26,7 @@ export const OrganizePreviewModal: React.FC<OrganizePreviewModalProps> = ({
   const groupEntries = Object.entries(grouped);
 
   return (
-    <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/45 backdrop-blur-sm p-4 rounded-[var(--radius-lg)]">
+    <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/58 p-4 rounded-[var(--radius-lg)]">
       <div className="w-full max-h-[86%] flex flex-col apple-glass-modal rounded-[var(--radius-lg)] overflow-hidden text-[var(--text-primary)]">
         <div className="flex items-center justify-between px-4 py-3.5 border-b border-[var(--border-hairline)]">
           <div className="flex items-center gap-2">

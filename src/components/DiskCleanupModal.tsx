@@ -85,7 +85,7 @@ export const DiskCleanupModal: React.FC<DiskCleanupModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-md p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/62 p-4">
       <div className="w-full max-w-[540px] max-h-[84vh] flex flex-col rounded-[var(--radius-lg)] apple-glass-modal overflow-hidden">
         {/* 头部 */}
         <div className="flex items-center justify-between px-4 py-3.5 border-b border-[var(--border-hairline)]">
