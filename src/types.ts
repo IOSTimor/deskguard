@@ -8,6 +8,31 @@ export interface KeywordRule {
   folderName: string;
 }
 
+export interface CustomFolder {
+  id: string;
+  name: string;
+  path: string;
+}
+
+export interface OrganizeStats {
+  totalOrganizedFiles: number;
+  totalCleanedFiles: number;
+  totalFreedBytes: number;
+  totalOrganizeRuns: number;
+}
+
+export interface ShelfItem {
+  path: string;
+  name: string;
+  isDir: boolean;
+  size: number;
+  category: string;
+  categoryLabel: string;
+}
+
+export type OrbDropMode = 'organize' | 'shelf';
+export type ThemePreset = 'galaxy' | 'glacier' | 'amber' | 'minimal';
+
 export interface AppConfig {
   archiveDirName: string;
   includeFolders: boolean;
@@ -22,6 +47,10 @@ export interface AppConfig {
   hideDockIcon: boolean;
   launchAtLogin: boolean;
   orbPosition: WindowPosition | null;
+  customFolders: CustomFolder[];
+  orbDropMode: OrbDropMode;
+  themePreset: ThemePreset;
+  stats: OrganizeStats;
 }
 
 export interface DesktopItem {
@@ -36,7 +65,7 @@ export interface DesktopItem {
   isProtected: boolean;
 }
 
-export type FileZone = 'desktop' | 'downloads';
+export type FileZone = 'desktop' | 'downloads' | `custom:${string}`;
 
 export interface DesktopOverview {
   scope: FileZone;
@@ -45,8 +74,24 @@ export interface DesktopOverview {
   totalSize: number;
   desktopCount: number;
   downloadsCount: number;
+  customCounts: Record<string, number>;
   undoCount: number;
   config: AppConfig;
+}
+
+export interface DuplicateGroup {
+  fingerprint: string;
+  size: number;
+  reclaimableBytes: number;
+  items: DesktopItem[];
+}
+
+export interface DiskInsights {
+  scope: string;
+  duplicateGroups: DuplicateGroup[];
+  totalDuplicateFiles: number;
+  totalReclaimableBytes: number;
+  largestFiles: DesktopItem[];
 }
 
 export interface PlannedMove {

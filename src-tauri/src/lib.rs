@@ -2,14 +2,19 @@ mod desktop;
 mod state;
 
 use desktop::{
-    apply_launch_at_login, build_organize_preview, count_scope_items, execute_planned_moves,
-    generate_image_thumbnail, get_desktop_dir, get_downloads_dir, is_desktop_icons_hidden,
-    move_to_trash, normalize_scope, open_path, organize_dropped_paths, reveal_path_in_finder,
-    scan_scope_items, set_desktop_icons_hidden, undo_batch, DesktopOverview, OrganizePreview,
-    OrganizeResult, UndoResult,
+    apply_launch_at_login, build_organize_preview, build_shelf_item, copy_paths_to_clipboard_macos,
+    count_scope_items, execute_planned_moves, generate_image_thumbnail, get_desktop_dir,
+    get_downloads_dir, is_desktop_icons_hidden, move_to_trash, normalize_scope, open_path,
+    organize_dropped_paths, pick_folder_macos, reveal_path_in_finder, scan_disk_insights,
+    scan_scope_items, set_desktop_icons_hidden, undo_batch, DesktopOverview, DiskInsights,
+    OrganizePreview, OrganizeResult, UndoResult,
 };
 use notify::{RecursiveMode, Watcher};
-use state::{AppConfig, AppState, KeywordRule, OrganizeBatch, WindowPosition};
+use state::{
+    AppConfig, AppState, CustomFolder, KeywordRule, OrganizeBatch, ShelfItem, WindowPosition,
+};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -75,7 +80,7 @@ async fn scan_desktop(
     state: State<'_, AppState>,
     scope: Option<String>,
 ) -> Result<DesktopOverview, String> {
-    let scope_key = normalize_scope(scope.as_deref()).to_string();
+    let scope_key = normalize_scope(scope.as_deref());
     let config = state
         .config
         .lock()
@@ -100,6 +105,17 @@ async fn scan_desktop(
             count_scope_items(&config, "downloads")
         };
 
+        let mut custom_counts = HashMap::new();
+        for folder in &config.custom_folders {
+            let key = format!("custom:{}", folder.id);
+            let count = if scope_key == key {
+                items.len()
+            } else {
+                count_scope_items(&config, &key)
+            };
+            custom_counts.insert(folder.id.clone(), count);
+        }
+
         Ok(DesktopOverview {
             scope: scope_key,
             desktop_path: scope_dir.to_string_lossy().to_string(),
@@ -107,12 +123,30 @@ async fn scan_desktop(
             total_size,
             desktop_count,
             downloads_count,
+            custom_counts,
             undo_count,
             config,
         })
     })
     .await
     .map_err(|e| format!("扫描目录任务中断: {}", e))?
+}
+
+#[tauri::command]
+async fn scan_disk_cleanup(
+    state: State<'_, AppState>,
+    scope: Option<String>,
+) -> Result<DiskInsights, String> {
+    let scope_key = normalize_scope(scope.as_deref());
+    let config = state
+        .config
+        .lock()
+        .map_err(|_| "读取配置锁失败".to_string())?
+        .clone();
+
+    tauri::async_runtime::spawn_blocking(move || scan_disk_insights(&config, &scope_key))
+        .await
+        .map_err(|e| format!("磁盘瘦身扫描任务中断: {}", e))?
 }
 
 #[tauri::command]
@@ -126,7 +160,7 @@ fn preview_organize(
         .lock()
         .map_err(|_| "读取配置锁失败".to_string())?
         .clone();
-    build_organize_preview(&config, scope_key)
+    build_organize_preview(&config, &scope_key)
 }
 
 #[tauri::command]
@@ -136,7 +170,7 @@ fn execute_organize(
     scope: Option<String>,
 ) -> Result<OrganizeResult, String> {
     let scope_key = normalize_scope(scope.as_deref());
-    let result = run_organize_internal(&app, &state, "one_click", scope_key)?;
+    let result = run_organize_internal(&app, &state, "one_click", &scope_key)?;
     Ok(result)
 }
 
@@ -169,6 +203,14 @@ fn run_organize_internal(
 
     let _ = app.emit("desktop-updated", ());
     if result.moved_count > 0 {
+        if let Ok(mut cfg) = state.config.lock() {
+            cfg.stats.total_organized_files = cfg
+                .stats
+                .total_organized_files
+                .saturating_add(result.moved_count as u64);
+            cfg.stats.total_organize_runs = cfg.stats.total_organize_runs.saturating_add(1);
+            let _ = state.save_config(&cfg);
+        }
         trigger_organize_celebration(app, result.moved_count);
     }
     Ok(result)
@@ -339,8 +381,256 @@ fn organize_dropped_files(
         state.save_history(&history)?;
     }
 
+    if result.moved_count > 0 {
+        if let Ok(mut cfg) = state.config.lock() {
+            cfg.stats.total_organized_files = cfg
+                .stats
+                .total_organized_files
+                .saturating_add(result.moved_count as u64);
+            cfg.stats.total_organize_runs = cfg.stats.total_organize_runs.saturating_add(1);
+            let _ = state.save_config(&cfg);
+        }
+    }
+
     let _ = app.emit("desktop-updated", ());
     Ok(result)
+}
+
+#[tauri::command]
+fn get_shelf_items(state: State<'_, AppState>) -> Result<Vec<ShelfItem>, String> {
+    let mut shelf = state
+        .shelf
+        .lock()
+        .map_err(|_| "读取中转篮锁失败".to_string())?;
+    let before = shelf.len();
+    shelf.retain(|item| Path::new(&item.path).exists());
+    if shelf.len() != before {
+        let _ = state.save_shelf(&shelf);
+    }
+    Ok(shelf.clone())
+}
+
+#[tauri::command]
+fn add_shelf_items(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<Vec<ShelfItem>, String> {
+    let mut shelf = state
+        .shelf
+        .lock()
+        .map_err(|_| "写入中转篮锁失败".to_string())?;
+    shelf.retain(|item| Path::new(&item.path).exists());
+
+    for raw in paths {
+        let p = PathBuf::from(&raw);
+        if shelf.iter().any(|existing| existing.path == raw) {
+            continue;
+        }
+        if let Some(item) = build_shelf_item(&p) {
+            shelf.insert(0, item);
+        }
+    }
+    state.save_shelf(&shelf)?;
+    let out = shelf.clone();
+    drop(shelf);
+    let _ = app.emit("shelf-updated", out.len());
+    Ok(out)
+}
+
+#[tauri::command]
+fn remove_shelf_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<Vec<ShelfItem>, String> {
+    let mut shelf = state
+        .shelf
+        .lock()
+        .map_err(|_| "更新中转篮锁失败".to_string())?;
+    shelf.retain(|item| item.path != path);
+    state.save_shelf(&shelf)?;
+    let out = shelf.clone();
+    drop(shelf);
+    let _ = app.emit("shelf-updated", out.len());
+    Ok(out)
+}
+
+#[tauri::command]
+fn clear_shelf(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let mut shelf = state
+        .shelf
+        .lock()
+        .map_err(|_| "清空中转篮锁失败".to_string())?;
+    shelf.clear();
+    state.save_shelf(&shelf)?;
+    drop(shelf);
+    let _ = app.emit("shelf-updated", 0usize);
+    Ok(())
+}
+
+#[tauri::command]
+fn copy_shelf_to_clipboard(
+    state: State<'_, AppState>,
+    paths: Option<Vec<String>>,
+) -> Result<usize, String> {
+    let targets = match paths {
+        Some(list) if !list.is_empty() => list,
+        _ => {
+            let shelf = state
+                .shelf
+                .lock()
+                .map_err(|_| "读取中转篮锁失败".to_string())?;
+            shelf.iter().map(|i| i.path.clone()).collect()
+        }
+    };
+    copy_paths_to_clipboard_macos(&targets)
+}
+
+#[tauri::command]
+fn organize_shelf_items(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<OrganizeResult, String> {
+    let paths: Vec<String> = {
+        let shelf = state
+            .shelf
+            .lock()
+            .map_err(|_| "读取中转篮锁失败".to_string())?;
+        shelf.iter().map(|i| i.path.clone()).collect()
+    };
+    if paths.is_empty() {
+        return Err("中转篮暂无可归类的文件".to_string());
+    }
+    let config = state
+        .config
+        .lock()
+        .map_err(|_| "读取配置锁失败".to_string())?
+        .clone();
+    let (result, batch) = organize_dropped_paths(paths, &config)?;
+    if let Some(b) = batch {
+        let mut history = state
+            .history
+            .lock()
+            .map_err(|_| "写入历史锁失败".to_string())?;
+        history.push(b);
+        if history.len() > 20 {
+            let drain_count = history.len() - 20;
+            history.drain(0..drain_count);
+        }
+        state.save_history(&history)?;
+    }
+    if result.moved_count > 0 {
+        if let Ok(mut cfg) = state.config.lock() {
+            cfg.stats.total_organized_files = cfg
+                .stats
+                .total_organized_files
+                .saturating_add(result.moved_count as u64);
+            cfg.stats.total_organize_runs = cfg.stats.total_organize_runs.saturating_add(1);
+            let _ = state.save_config(&cfg);
+        }
+        if let Ok(mut shelf) = state.shelf.lock() {
+            shelf.retain(|item| Path::new(&item.path).exists());
+            let _ = state.save_shelf(&shelf);
+            let _ = app.emit("shelf-updated", shelf.len());
+        }
+        trigger_organize_celebration(&app, result.moved_count);
+    }
+    let _ = app.emit("desktop-updated", ());
+    Ok(result)
+}
+
+#[tauri::command]
+async fn pick_custom_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<AppConfig>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(pick_folder_macos)
+        .await
+        .map_err(|e| format!("选择文件夹任务中断: {}", e))??;
+
+    let Some(path_buf) = picked else {
+        return Ok(None);
+    };
+
+    let path_str = path_buf.to_string_lossy().to_string();
+    let name = path_buf
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| path_str.clone());
+
+    let updated = {
+        let mut cfg = state
+            .config
+            .lock()
+            .map_err(|_| "写入配置锁失败".to_string())?;
+        if !cfg
+            .custom_folders
+            .iter()
+            .any(|f| f.path.eq_ignore_ascii_case(&path_str))
+        {
+            let id = format!(
+                "cf_{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0)
+            );
+            cfg.custom_folders.push(CustomFolder {
+                id,
+                name,
+                path: path_str,
+            });
+            state.save_config(&cfg)?;
+        }
+        cfg.clone()
+    };
+
+    let _ = app.emit("desktop-updated", ());
+    Ok(Some(updated))
+}
+
+#[tauri::command]
+fn remove_custom_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AppConfig, String> {
+    let updated = {
+        let mut cfg = state
+            .config
+            .lock()
+            .map_err(|_| "写入配置锁失败".to_string())?;
+        cfg.custom_folders.retain(|f| f.id != id);
+        state.save_config(&cfg)?;
+        cfg.clone()
+    };
+    let _ = app.emit("desktop-updated", ());
+    Ok(updated)
+}
+
+#[tauri::command]
+fn toggle_orb_drop_mode(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let next_mode = {
+        let mut cfg = state
+            .config
+            .lock()
+            .map_err(|_| "写入配置锁失败".to_string())?;
+        cfg.orb_drop_mode = if cfg.orb_drop_mode == "shelf" {
+            "organize".to_string()
+        } else {
+            "shelf".to_string()
+        };
+        state.save_config(&cfg)?;
+        cfg.orb_drop_mode.clone()
+    };
+    let _ = app.emit("orb-drop-mode-changed", &next_mode);
+    let _ = app.emit("desktop-updated", ());
+    Ok(next_mode)
 }
 
 #[tauri::command]
@@ -432,6 +722,16 @@ fn update_config(
     let prev_launch = current.launch_at_login;
     let prev_hide_dock = current.hide_dock_icon;
 
+    let orb_drop_mode = if config.orb_drop_mode == "shelf" {
+        "shelf".to_string()
+    } else {
+        "organize".to_string()
+    };
+    let theme_preset = match config.theme_preset.as_str() {
+        "glacier" | "amber" | "minimal" => config.theme_preset,
+        _ => "galaxy".to_string(),
+    };
+
     let merged = AppConfig {
         archive_dir_name,
         include_folders: config.include_folders,
@@ -446,9 +746,18 @@ fn update_config(
         hide_dock_icon: config.hide_dock_icon,
         launch_at_login: config.launch_at_login,
         orb_position: current.orb_position.clone(),
+        custom_folders: if config.custom_folders.is_empty() && !current.custom_folders.is_empty() {
+            current.custom_folders.clone()
+        } else {
+            config.custom_folders
+        },
+        orb_drop_mode: orb_drop_mode.clone(),
+        theme_preset,
+        stats: current.stats.clone(),
     };
     *current = merged.clone();
     state.save_config(&merged)?;
+    let _ = app.emit("orb-drop-mode-changed", &orb_drop_mode);
 
     if merged.launch_at_login != prev_launch {
         let _ = apply_launch_at_login(merged.launch_at_login);
@@ -521,7 +830,17 @@ fn trash_item(
         .lock()
         .map_err(|_| "读取配置锁失败".to_string())?
         .clone();
+    let file_size = std::fs::metadata(&path)
+        .ok()
+        .filter(|m| !m.is_dir())
+        .map(|m| m.len())
+        .unwrap_or(0);
     move_to_trash(&path, &config)?;
+    if let Ok(mut cfg) = state.config.lock() {
+        cfg.stats.total_cleaned_files = cfg.stats.total_cleaned_files.saturating_add(1);
+        cfg.stats.total_freed_bytes = cfg.stats.total_freed_bytes.saturating_add(file_size);
+        let _ = state.save_config(&cfg);
+    }
     let _ = app.emit("desktop-updated", ());
     Ok(())
 }
@@ -538,12 +857,27 @@ fn trash_items(
         .map_err(|_| "读取配置锁失败".to_string())?
         .clone();
     let mut deleted = 0usize;
+    let mut freed_bytes = 0u64;
     for path in paths {
+        let size = std::fs::metadata(&path)
+            .ok()
+            .filter(|m| !m.is_dir())
+            .map(|m| m.len())
+            .unwrap_or(0);
         if move_to_trash(&path, &config).is_ok() {
             deleted += 1;
+            freed_bytes = freed_bytes.saturating_add(size);
         }
     }
     if deleted > 0 {
+        if let Ok(mut cfg) = state.config.lock() {
+            cfg.stats.total_cleaned_files = cfg
+                .stats
+                .total_cleaned_files
+                .saturating_add(deleted as u64);
+            cfg.stats.total_freed_bytes = cfg.stats.total_freed_bytes.saturating_add(freed_bytes);
+            let _ = state.save_config(&cfg);
+        }
         let _ = app.emit("desktop-updated", ());
     }
     Ok(deleted)
@@ -1152,7 +1486,19 @@ fn show_orb_context_menu(app: AppHandle, window: tauri::WebviewWindow) -> Result
         "隐藏桌面全部图标（投屏模式）"
     };
 
+    let is_shelf_mode = app
+        .try_state::<AppState>()
+        .and_then(|st| st.config.lock().ok().map(|c| c.orb_drop_mode == "shelf"))
+        .unwrap_or(false);
+    let drop_mode_label = if is_shelf_mode {
+        "拖入小狗：当前「暂存中转篮」（点此切回自动归类）"
+    } else {
+        "拖入小狗：当前「自动归类」（点此切为暂存中转篮）"
+    };
+
     let item_open = MenuItem::with_id(&app, "orb_toggle_panel", "打开 / 收起整理面板 (⌘⇧D)", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let item_drop_mode = MenuItem::with_id(&app, "orb_toggle_drop_mode", drop_mode_label, true, None::<&str>)
         .map_err(|e| e.to_string())?;
     let item_organize = MenuItem::with_id(&app, "orb_organize", "一键整理桌面", true, None::<&str>)
         .map_err(|e| e.to_string())?;
@@ -1162,8 +1508,11 @@ fn show_orb_context_menu(app: AppHandle, window: tauri::WebviewWindow) -> Result
     let item_quit = MenuItem::with_id(&app, "orb_quit", "退出 旺财守护", true, None::<&str>)
         .map_err(|e| e.to_string())?;
 
-    let menu = Menu::with_items(&app, &[&item_open, &item_organize, &item_icons, &sep, &item_quit])
-        .map_err(|e| e.to_string())?;
+    let menu = Menu::with_items(
+        &app,
+        &[&item_open, &item_drop_mode, &item_organize, &item_icons, &sep, &item_quit],
+    )
+    .map_err(|e| e.to_string())?;
     orb.popup_menu(&menu).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -1189,6 +1538,16 @@ fn start_desktop_fs_watcher(app: AppHandle) {
         }
         if let Some(ref dl) = downloads_dir {
             let _ = watcher.watch(dl, RecursiveMode::NonRecursive);
+        }
+        if let Some(st) = app.try_state::<AppState>() {
+            if let Ok(cfg) = st.config.lock() {
+                for folder in &cfg.custom_folders {
+                    let p = PathBuf::from(&folder.path);
+                    if p.is_dir() {
+                        let _ = watcher.watch(&p, RecursiveMode::NonRecursive);
+                    }
+                }
+            }
         }
 
         let mut last_emit = Instant::now() - Duration::from_secs(5);
@@ -1457,6 +1816,25 @@ pub fn run() {
                 match event.id().as_ref() {
                     "orb_toggle_panel" => {
                         let _ = toggle_panel_for_orb(app_handle, None);
+                    }
+                    "orb_toggle_drop_mode" => {
+                        if let Some(st) = app_handle.try_state::<AppState>() {
+                            let next_mode = if let Ok(mut cfg) = st.config.lock() {
+                                cfg.orb_drop_mode = if cfg.orb_drop_mode == "shelf" {
+                                    "organize".to_string()
+                                } else {
+                                    "shelf".to_string()
+                                };
+                                let _ = st.save_config(&cfg);
+                                Some(cfg.orb_drop_mode.clone())
+                            } else {
+                                None
+                            };
+                            if let Some(mode) = next_mode {
+                                let _ = app_handle.emit("orb-drop-mode-changed", &mode);
+                                let _ = app_handle.emit("desktop-updated", ());
+                            }
+                        }
                     }
                     "orb_organize" => {
                         if let Some(st) = app_handle.try_state::<AppState>() {
@@ -1744,9 +2122,19 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             scan_desktop,
+            scan_disk_cleanup,
             preview_organize,
             execute_organize,
             organize_dropped_files,
+            get_shelf_items,
+            add_shelf_items,
+            remove_shelf_item,
+            clear_shelf,
+            copy_shelf_to_clipboard,
+            organize_shelf_items,
+            pick_custom_folder,
+            remove_custom_folder,
+            toggle_orb_drop_mode,
             undo_last_organize,
             get_history,
             update_config,

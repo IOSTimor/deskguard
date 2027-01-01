@@ -4,9 +4,12 @@ import type {
   AppConfig,
   DesktopItem,
   DesktopOverview,
+  DiskInsights,
   FileZone,
+  OrbDropMode,
   OrganizePreview,
   OrganizeResult,
+  ShelfItem,
   UndoResult,
 } from '../types';
 
@@ -39,6 +42,15 @@ let mockConfig: AppConfig = {
   hideDockIcon: false,
   launchAtLogin: false,
   orbPosition: null,
+  customFolders: [],
+  orbDropMode: 'organize',
+  themePreset: 'galaxy',
+  stats: {
+    totalOrganizedFiles: 0,
+    totalCleanedFiles: 0,
+    totalFreedBytes: 0,
+    totalOrganizeRuns: 0,
+  },
 };
 
 function isMockProtected(name: string, config: AppConfig): boolean {
@@ -141,6 +153,7 @@ export async function scanDesktop(scope: FileZone = 'desktop'): Promise<DesktopO
     totalSize: itemsWithFlag.reduce((sum, item) => sum + item.size, 0),
     desktopCount: itemsWithFlag.length,
     downloadsCount: itemsWithFlag.length,
+    customCounts: {},
     undoCount: mockUndoStack.length,
     config: { ...mockConfig },
   };
@@ -379,6 +392,96 @@ export async function togglePanelFullscreen(): Promise<boolean> {
     return invoke<boolean>('toggle_panel_fullscreen');
   }
   return false;
+}
+
+export async function scanDiskCleanup(scope: FileZone = 'desktop'): Promise<DiskInsights> {
+  if (isTauriRuntime()) {
+    return invoke<DiskInsights>('scan_disk_cleanup', { scope });
+  }
+  const largestFiles = [...mockItems]
+    .filter((i) => !i.isDir && i.size > 0)
+    .sort((a, b) => b.size - a.size)
+    .slice(0, 20);
+  return {
+    scope,
+    duplicateGroups: [],
+    totalDuplicateFiles: 0,
+    totalReclaimableBytes: 0,
+    largestFiles,
+  };
+}
+
+export async function getShelfItems(): Promise<ShelfItem[]> {
+  if (isTauriRuntime()) {
+    return invoke<ShelfItem[]>('get_shelf_items');
+  }
+  return [];
+}
+
+export async function addShelfItems(paths: string[]): Promise<ShelfItem[]> {
+  if (isTauriRuntime()) {
+    return invoke<ShelfItem[]>('add_shelf_items', { paths });
+  }
+  return [];
+}
+
+export async function removeShelfItem(path: string): Promise<ShelfItem[]> {
+  if (isTauriRuntime()) {
+    return invoke<ShelfItem[]>('remove_shelf_item', { path });
+  }
+  return [];
+}
+
+export async function clearShelf(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke('clear_shelf');
+  }
+}
+
+export async function copyShelfToClipboard(paths?: string[]): Promise<number> {
+  if (isTauriRuntime()) {
+    return invoke<number>('copy_shelf_to_clipboard', { paths: paths ?? null });
+  }
+  return paths?.length ?? 0;
+}
+
+export async function organizeShelfItems(): Promise<OrganizeResult> {
+  if (isTauriRuntime()) {
+    return invoke<OrganizeResult>('organize_shelf_items');
+  }
+  return {
+    batchId: `mock_shelf_${Date.now()}`,
+    movedCount: 0,
+    skippedCount: 0,
+    failed: [],
+    moves: [],
+  };
+}
+
+export async function pickCustomFolder(): Promise<AppConfig | null> {
+  if (isTauriRuntime()) {
+    return invoke<AppConfig | null>('pick_custom_folder');
+  }
+  return null;
+}
+
+export async function removeCustomFolder(id: string): Promise<AppConfig> {
+  if (isTauriRuntime()) {
+    return invoke<AppConfig>('remove_custom_folder', { id });
+  }
+  mockConfig = {
+    ...mockConfig,
+    customFolders: mockConfig.customFolders.filter((f) => f.id !== id),
+  };
+  return { ...mockConfig };
+}
+
+export async function toggleOrbDropMode(): Promise<OrbDropMode> {
+  if (isTauriRuntime()) {
+    return invoke<OrbDropMode>('toggle_orb_drop_mode');
+  }
+  mockConfig.orbDropMode = mockConfig.orbDropMode === 'shelf' ? 'organize' : 'shelf';
+  return mockConfig.orbDropMode;
 }
 
 export async function hidePanel(): Promise<void> {

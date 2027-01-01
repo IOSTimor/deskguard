@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import {
+  addShelfItems,
   isTauriRuntime,
   onDesktopUpdated,
   organizeDroppedFiles,
@@ -11,7 +12,7 @@ import {
   togglePanel,
 } from '../api/desktop';
 import { PuppyOrb3D, type PuppyGlidePose, type PuppyMood } from './PuppyOrb3D';
-import type { FileZone } from '../types';
+import type { FileZone, OrbDropMode } from '../types';
 
 interface OrbGlidePayload {
   state: 'idle' | 'flying' | 'docked';
@@ -39,12 +40,14 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
   const [dropFeedback, setDropFeedback] = useState<string | null>(null);
   const [motionState, setMotionState] = useState<'idle' | 'flying' | 'docked'>('idle');
   const [glidePose, setGlidePose] = useState<PuppyGlidePose | null>(null);
+  const [dropMode, setDropMode] = useState<OrbDropMode>('organize');
 
   const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
   const didDragRef = useRef<boolean>(false);
   const lastDragAtRef = useRef<number>(0);
   const feedbackTimerRef = useRef<number | null>(null);
   const dockTimerRef = useRef<number | null>(null);
+  const dropModeRef = useRef<OrbDropMode>('organize');
   const activeScopeRef = useRef<{ zone: FileZone; tab: 'normal' | 'protected' }>({
     zone: 'desktop',
     tab: 'normal',
@@ -54,10 +57,17 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
     try {
       const { zone, tab } = activeScopeRef.current;
       const overview = await scanDesktop(zone);
+      const nextMode: OrbDropMode = overview.config.orbDropMode === 'shelf' ? 'shelf' : 'organize';
+      dropModeRef.current = nextMode;
+      setDropMode(nextMode);
       if (tab === 'protected') {
         setItemCount(overview.items.filter((i) => i.isProtected).length);
+      } else if (zone === 'downloads') {
+        setItemCount(overview.downloadsCount);
+      } else if (zone.startsWith('custom:')) {
+        setItemCount(overview.items.length);
       } else {
-        setItemCount(zone === 'downloads' ? overview.downloadsCount : overview.desktopCount);
+        setItemCount(overview.desktopCount);
       }
     } catch {
       // 忽略首次未授权或读取失败，点击面板时会提示
@@ -85,6 +95,7 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
     let unlistenMotion: (() => void) | null = null;
     let unlistenCelebrate: (() => void) | null = null;
     let unlistenScopeSync: (() => void) | null = null;
+    let unlistenDropMode: (() => void) | null = null;
 
     void onDesktopUpdated(() => {
       void refreshCount();
@@ -93,6 +104,14 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
     });
 
     if (isTauriRuntime()) {
+      void listen<string>('orb-drop-mode-changed', (event) => {
+        const nextMode: OrbDropMode = event.payload === 'shelf' ? 'shelf' : 'organize';
+        dropModeRef.current = nextMode;
+        setDropMode(nextMode);
+        showFeedback(nextMode === 'shelf' ? '中转篮' : '归类');
+      }).then((fn) => {
+        unlistenDropMode = fn;
+      });
       void listen<OrbScopeSyncPayload>('orb-scope-sync', (event) => {
         activeScopeRef.current = { zone: event.payload.zone, tab: event.payload.tab };
         setItemCount(event.payload.count);
@@ -142,13 +161,18 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
             setIsDragOver(false);
             if (payload.paths.length > 0) {
               try {
-                const res = await organizeDroppedFiles(payload.paths);
-                if (res.movedCount > 0) {
-                  showFeedback(`+${res.movedCount}`);
+                if (dropModeRef.current === 'shelf') {
+                  await addShelfItems(payload.paths);
+                  showFeedback(`+${payload.paths.length}衔`);
                 } else {
-                  showFeedback('已跳过');
+                  const res = await organizeDroppedFiles(payload.paths);
+                  if (res.movedCount > 0) {
+                    showFeedback(`+${res.movedCount}`);
+                  } else {
+                    showFeedback('已跳过');
+                  }
+                  void refreshCount();
                 }
-                void refreshCount();
               } catch {
                 showFeedback('失败');
               }
@@ -173,6 +197,7 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
       unlistenMotion?.();
       unlistenCelebrate?.();
       unlistenScopeSync?.();
+      unlistenDropMode?.();
     };
   }, []);
 
@@ -245,7 +270,7 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
         }}
         onPointerEnter={() => setIsHovered(true)}
         onPointerLeave={() => setIsHovered(false)}
-        title={`桌面共 ${itemCount} 项｜左键打开｜右键菜单｜按住拖动｜拖入归类`}
+        title={`共 ${itemCount} 项｜左键开关｜右键菜单｜拖入${dropMode === 'shelf' ? '暂存中转篮' : '自动归类'}`}
         className={[
           'relative w-[76px] h-[80px] rounded-2xl flex items-center justify-center',
           'transition-transform duration-200 ease-out cursor-grab active:cursor-grabbing',

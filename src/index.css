@@ -99,6 +99,58 @@
   animation-duration: 2.2s;
 }
 
+/* 4 套流光主题皮肤：星河极光（默认）/ 冰川银白 / 日落琥珀 / 专注极简 */
+.apple-glass-panel.theme-glacier {
+  background:
+    radial-gradient(ellipse 85% 38% at 15% 0%, rgba(186, 230, 253, 0.16) 0%, transparent 60%),
+    radial-gradient(ellipse 70% 32% at 88% 100%, rgba(226, 232, 240, 0.10) 0%, transparent 60%),
+    linear-gradient(168deg, rgba(14, 18, 24, 0.56) 0%, rgba(10, 14, 20, 0.72) 100%);
+}
+
+.apple-glass-panel.theme-glacier::before {
+  background: conic-gradient(
+    from var(--star-angle),
+    transparent 0deg,
+    transparent 110deg,
+    rgba(203, 213, 225, 0.28) 170deg,
+    rgba(186, 230, 253, 0.68) 225deg,
+    rgba(255, 255, 255, 0.92) 258deg,
+    rgba(125, 211, 252, 0.52) 295deg,
+    rgba(203, 213, 225, 0.18) 332deg,
+    transparent 360deg
+  );
+}
+
+.apple-glass-panel.theme-amber {
+  background:
+    radial-gradient(ellipse 85% 38% at 15% 0%, rgba(251, 191, 36, 0.14) 0%, transparent 60%),
+    radial-gradient(ellipse 70% 32% at 88% 100%, rgba(251, 113, 133, 0.10) 0%, transparent 60%),
+    linear-gradient(168deg, rgba(18, 14, 14, 0.58) 0%, rgba(12, 10, 12, 0.74) 100%);
+}
+
+.apple-glass-panel.theme-amber::before {
+  background: conic-gradient(
+    from var(--star-angle),
+    transparent 0deg,
+    transparent 110deg,
+    rgba(251, 146, 60, 0.28) 170deg,
+    rgba(253, 224, 71, 0.64) 225deg,
+    rgba(255, 251, 235, 0.88) 258deg,
+    rgba(251, 113, 133, 0.52) 295deg,
+    rgba(251, 146, 60, 0.20) 332deg,
+    transparent 360deg
+  );
+}
+
+.apple-glass-panel.theme-minimal::before {
+  opacity: 0;
+  animation: none;
+}
+
+.apple-glass-panel.theme-minimal .panel-frame-stars {
+  display: none;
+}
+
 /* 大面板外框常驻星星呼吸闪烁（错峰 GPU 合成，不拦截点击） */
 @keyframes panel-star-twinkle {
   0%,

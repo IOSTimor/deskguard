@@ -1,7 +1,10 @@
-use crate::state::{AppConfig, FileMoveRecord, OrganizeBatch};
+use crate::state::{AppConfig, FileMoveRecord, OrganizeBatch, ShelfItem};
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
+use std::collections::{hash_map::DefaultHasher, HashMap};
 use std::fs;
+use std::hash::Hasher;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::UNIX_EPOCH;
@@ -29,8 +32,28 @@ pub struct DesktopOverview {
     pub total_size: u64,
     pub desktop_count: usize,
     pub downloads_count: usize,
+    pub custom_counts: HashMap<String, usize>,
     pub undo_count: usize,
     pub config: AppConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateGroup {
+    pub fingerprint: String,
+    pub size: u64,
+    pub reclaimable_bytes: u64,
+    pub items: Vec<DesktopItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskInsights {
+    pub scope: String,
+    pub duplicate_groups: Vec<DuplicateGroup>,
+    pub total_duplicate_files: usize,
+    pub total_reclaimable_bytes: u64,
+    pub largest_files: Vec<DesktopItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -78,18 +101,31 @@ pub fn get_downloads_dir() -> Result<PathBuf, String> {
     dirs::download_dir().ok_or_else(|| "无法获取当前用户的 macOS 下载目录".to_string())
 }
 
-pub fn normalize_scope(scope: Option<&str>) -> &'static str {
+pub fn normalize_scope(scope: Option<&str>) -> String {
     match scope {
-        Some("downloads") => "downloads",
-        _ => "desktop",
+        Some("downloads") => "downloads".to_string(),
+        Some(s) if s.starts_with("custom:") && s.len() > 7 => s.to_string(),
+        _ => "desktop".to_string(),
     }
 }
 
-pub fn get_scope_dir(scope: &str) -> Result<PathBuf, String> {
-    match scope {
-        "downloads" => get_downloads_dir(),
-        _ => get_desktop_dir(),
+pub fn get_scope_dir_with_config(config: &AppConfig, scope: &str) -> Result<(PathBuf, String), String> {
+    if scope == "downloads" {
+        return Ok((get_downloads_dir()?, "下载".to_string()));
     }
+    if let Some(custom_id) = scope.strip_prefix("custom:") {
+        let folder = config
+            .custom_folders
+            .iter()
+            .find(|f| f.id == custom_id)
+            .ok_or_else(|| "找不到指定的自定义监控目录".to_string())?;
+        let path = PathBuf::from(&folder.path);
+        if !path.is_dir() {
+            return Err(format!("自定义目录不存在或已移除: {}", folder.path));
+        }
+        return Ok((path, folder.name.clone()));
+    }
+    Ok((get_desktop_dir()?, "桌面".to_string()))
 }
 
 pub fn category_label(category: &str) -> &'static str {
@@ -330,13 +366,12 @@ pub fn scan_scope_items(
     config: &AppConfig,
     scope: &str,
 ) -> Result<(PathBuf, Vec<DesktopItem>, u64), String> {
-    let dir = get_scope_dir(scope)?;
-    let label = if scope == "downloads" { "下载" } else { "桌面" };
-    scan_dir_items(&dir, config, label)
+    let (dir, label) = get_scope_dir_with_config(config, scope)?;
+    scan_dir_items(&dir, config, &label)
 }
 
 pub fn count_scope_items(config: &AppConfig, scope: &str) -> usize {
-    let Ok(dir) = get_scope_dir(scope) else {
+    let Ok((dir, _)) = get_scope_dir_with_config(config, scope) else {
         return 0;
     };
     let Ok(read_dir) = fs::read_dir(&dir) else {
@@ -356,6 +391,167 @@ pub fn count_scope_items(config: &AppConfig, scope: &str) -> usize {
         }
     }
     count
+}
+
+/// 快速双 64 位内容指纹（FNV-1a + SipHash 流式 64KB 分块，零额外依赖，碰撞概率可忽略）
+fn compute_file_fingerprint(path: &Path) -> Option<String> {
+    let mut file = fs::File::open(path).ok()?;
+    let mut fnv: u64 = 0xcbf29ce484222325;
+    let mut sip = DefaultHasher::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        let chunk = &buf[..n];
+        sip.write(chunk);
+        for &b in chunk {
+            fnv ^= b as u64;
+            fnv = fnv.wrapping_mul(0x100000001b3);
+        }
+    }
+    Some(format!("{:016x}{:016x}", fnv, sip.finish()))
+}
+
+/// 扫描当前分区的重复文件分组与大文件 Top 20 排行
+pub fn scan_disk_insights(config: &AppConfig, scope: &str) -> Result<DiskInsights, String> {
+    let (_, items, _) = scan_scope_items(config, scope)?;
+
+    let regular_files: Vec<DesktopItem> = items
+        .into_iter()
+        .filter(|i| !i.is_dir && i.size > 0)
+        .collect();
+
+    // 1. 大文件 Top 20 排行
+    let mut largest_files = regular_files.clone();
+    largest_files.sort_by(|a, b| b.size.cmp(&a.size));
+    largest_files.truncate(20);
+
+    // 2. 先按精确字节大小预分组，仅对大小相同的文件计算内容指纹（毫秒级）
+    let mut by_size: HashMap<u64, Vec<DesktopItem>> = HashMap::new();
+    for item in regular_files {
+        by_size.entry(item.size).or_default().push(item);
+    }
+
+    let mut duplicate_groups: Vec<DuplicateGroup> = Vec::new();
+    let mut total_duplicate_files = 0usize;
+    let mut total_reclaimable_bytes = 0u64;
+
+    for (size, candidates) in by_size {
+        if candidates.len() < 2 {
+            continue;
+        }
+        let mut by_hash: HashMap<String, Vec<DesktopItem>> = HashMap::new();
+        for item in candidates {
+            if let Some(fp) = compute_file_fingerprint(Path::new(&item.path)) {
+                by_hash.entry(fp).or_default().push(item);
+            }
+        }
+        for (fingerprint, mut group_items) in by_hash {
+            if group_items.len() < 2 {
+                continue;
+            }
+            // 最新修改的排在第一位，默认建议保留
+            group_items.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
+            let dup_count = group_items.len() - 1;
+            let reclaimable = size.saturating_mul(dup_count as u64);
+            total_duplicate_files += dup_count;
+            total_reclaimable_bytes = total_reclaimable_bytes.saturating_add(reclaimable);
+            duplicate_groups.push(DuplicateGroup {
+                fingerprint,
+                size,
+                reclaimable_bytes: reclaimable,
+                items: group_items,
+            });
+        }
+    }
+
+    duplicate_groups.sort_by(|a, b| b.reclaimable_bytes.cmp(&a.reclaimable_bytes));
+
+    Ok(DiskInsights {
+        scope: scope.to_string(),
+        duplicate_groups,
+        total_duplicate_files,
+        total_reclaimable_bytes,
+        largest_files,
+    })
+}
+
+/// 构造中转篮条目元数据
+pub fn build_shelf_item(path: &Path) -> Option<ShelfItem> {
+    if !path.exists() {
+        return None;
+    }
+    let metadata = fs::metadata(path).ok()?;
+    let is_dir = metadata.is_dir();
+    let size = if is_dir { 0 } else { metadata.len() };
+    let name = path.file_name()?.to_string_lossy().to_string();
+    let category = classify_path(path, is_dir).to_string();
+    let label = category_label(&category).to_string();
+    Some(ShelfItem {
+        path: path.to_string_lossy().to_string(),
+        name,
+        is_dir,
+        size,
+        category,
+        category_label: label,
+    })
+}
+
+/// 调用 macOS 原生 NSPasteboard 将多个文件/文件夹写入系统剪贴板（支持直接 ⌘V 粘贴到微信/邮件/访达）
+pub fn copy_paths_to_clipboard_macos(paths: &[String]) -> Result<usize, String> {
+    let existing: Vec<&String> = paths.iter().filter(|p| Path::new(p).exists()).collect();
+    if existing.is_empty() {
+        return Err("没有可复制的有效文件".to_string());
+    }
+    let jxa = r#"
+function run(argv) {
+  ObjC.import('AppKit');
+  var pb = $.NSPasteboard.generalPasteboard;
+  pb.clearContents;
+  var arr = $.NSMutableArray.alloc.init;
+  for (var i = 0; i < argv.length; i++) {
+    arr.addObject($.NSURL.fileURLWithPath($(argv[i])));
+  }
+  pb.writeObjects(arr);
+  return argv.length;
+}
+"#;
+    let mut cmd = Command::new("osascript");
+    cmd.args(["-l", "JavaScript", "-e", jxa, "--"]);
+    for p in &existing {
+        cmd.arg(p);
+    }
+    let status = cmd
+        .status()
+        .map_err(|e| format!("调用 macOS 剪贴板失败: {}", e))?;
+    if !status.success() {
+        return Err("写入系统文件剪贴板失败".to_string());
+    }
+    Ok(existing.len())
+}
+
+/// 调用 macOS 原生文件夹选择器
+pub fn pick_folder_macos() -> Result<Option<PathBuf>, String> {
+    let output = Command::new("osascript")
+        .args([
+            "-e",
+            "POSIX path of (choose folder with prompt \"选择要添加到旺财守护的监控目录\")",
+        ])
+        .output()
+        .map_err(|e| format!("无法打开文件夹选择器: {}", e))?;
+
+    if !output.status.success() {
+        // 用户点击了取消
+        return Ok(None);
+    }
+    let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let trimmed = raw.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(PathBuf::from(trimmed)))
 }
 
 fn resolve_unique_target(target_dir: &Path, file_name: &str) -> PathBuf {

@@ -13,11 +13,15 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import {
   AlertTriangle,
   Check,
+  Copy,
   Download,
   Eye,
   EyeOff,
   ExternalLink,
   FolderOpen,
+  FolderPlus,
+  HardDrive,
+  Inbox,
   LayoutGrid,
   List as ListIcon,
   Lock,
@@ -25,6 +29,7 @@ import {
   Maximize2,
   Minimize2,
   Monitor,
+  Palette,
   PanelLeft,
   Plus,
   RefreshCw,
@@ -33,23 +38,34 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Trophy,
   Undo2,
   X,
 } from 'lucide-react';
 import {
+  addShelfItems,
+  clearShelf,
+  copyShelfToClipboard,
   executeOrganize,
   formatBytes,
   formatRelativeTime,
   getDesktopIconsHidden,
+  getShelfItems,
   hidePanel,
   isTauriRuntime,
   onDesktopUpdated,
   openItem,
   organizeDroppedFiles,
+  organizeShelfItems,
+  pickCustomFolder,
   previewOrganize,
+  removeCustomFolder,
+  removeShelfItem,
   revealInFinder,
   scanDesktop,
+  scanDiskCleanup,
   toggleDesktopIcons,
+  toggleOrbDropMode,
   togglePanelFullscreen,
   toggleProtectItem,
   trashItem,
@@ -62,9 +78,13 @@ import {
   type AppConfig,
   type DesktopItem,
   type DesktopOverview,
+  type DiskInsights,
   type FileZone,
   type OrganizePreview,
+  type ShelfItem,
+  type ThemePreset,
 } from '../types';
+import { DiskCleanupModal } from './DiskCleanupModal';
 import { FileTypeBadge, getCategoryBarColor } from './FileTypeBadge';
 import { OrganizePreviewModal } from './OrganizePreviewModal';
 import { ProtectionSetupView } from './ProtectionSetupView';
@@ -75,8 +95,15 @@ interface DeskPanelProps {
 }
 
 type SortKey = 'modifiedAt' | 'size' | 'name';
-type ViewTab = 'normal' | 'protected';
+type ViewTab = 'normal' | 'protected' | 'shelf';
 type DisplayMode = 'list' | 'grid';
+
+const THEME_OPTIONS: Array<{ key: ThemePreset; label: string; dot: string }> = [
+  { key: 'galaxy', label: '星河极光', dot: 'linear-gradient(135deg,#A78BFA,#7DD3FC,#FEF08A)' },
+  { key: 'glacier', label: '冰川银白', dot: 'linear-gradient(135deg,#E2E8F0,#7DD3FC,#FFFFFF)' },
+  { key: 'amber', label: '日落琥珀', dot: 'linear-gradient(135deg,#FB923C,#FDE047,#FB7185)' },
+  { key: 'minimal', label: '专注极简', dot: 'linear-gradient(135deg,#52525B,#A1A1AA)' },
+];
 
 // 专业文件管理排序：文件夹优先，其次常用工作文件，最后压缩/安装包，「其他」严格置底
 const ALL_CATEGORIES: Array<{ key: string; label: string }> = [
@@ -481,6 +508,17 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
   const [newRuleKeyword, setNewRuleKeyword] = useState<string>('');
   const [newRuleFolder, setNewRuleFolder] = useState<string>('');
 
+  // 功能 1：磁盘瘦身查重 & 大文件排行
+  const [showDiskCleanup, setShowDiskCleanup] = useState<boolean>(false);
+  const [diskInsights, setDiskInsights] = useState<DiskInsights | null>(null);
+  const [loadingDiskCleanup, setLoadingDiskCleanup] = useState<boolean>(false);
+  const [cleaningDisk, setCleaningDisk] = useState<boolean>(false);
+
+  // 功能 2：跨屏文件中转篮（小狗衔物暂存站）
+  const [shelfItems, setShelfItems] = useState<ShelfItem[]>([]);
+  const activeTabRef = useRef<ViewTab>('normal');
+  activeTabRef.current = activeTab;
+
   // 虚拟滚动状态（160+ / 1000+ 文件仅渲染可见区 ~12 行，锁定 120fps）
   const [scrollTop, setScrollTop] = useState<number>(0);
   const [viewportHeight, setViewportHeight] = useState<number>(340);
@@ -554,26 +592,41 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
   useEffect(() => {
     if (!overview || !isTauriRuntime()) return;
     const displayCount =
-      activeTab === 'protected'
-        ? overview.items.filter((i) => i.isProtected).length
-        : activeZone === 'downloads'
-          ? overview.downloadsCount
-          : overview.desktopCount;
+      activeTab === 'shelf'
+        ? shelfItems.length
+        : activeTab === 'protected'
+          ? overview.items.filter((i) => i.isProtected).length
+          : activeZone === 'downloads'
+            ? overview.downloadsCount
+            : activeZone.startsWith('custom:')
+              ? overview.items.length
+              : overview.desktopCount;
     void emit('orb-scope-sync', {
       zone: activeZone,
-      tab: activeTab,
+      tab: activeTab === 'protected' ? 'protected' : 'normal',
       count: displayCount,
     });
-  }, [activeZone, activeTab, overview]);
+  }, [activeZone, activeTab, overview, shelfItems.length]);
+
+  const refreshShelf = useCallback(async () => {
+    try {
+      const items = await getShelfItems();
+      setShelfItems(items);
+    } catch {
+      // 忽略读取异常
+    }
+  }, []);
 
   useEffect(() => {
     void loadOverview();
+    void refreshShelf();
     void getDesktopIconsHidden().then(setDesktopIconsHidden);
 
     let unlistenUpdate: (() => void) | null = null;
     let unlistenDrop: (() => void) | null = null;
     let unlistenPanelDrag: (() => void) | null = null;
     let unlistenIconsVis: (() => void) | null = null;
+    let unlistenShelf: (() => void) | null = null;
 
     void onDesktopUpdated(() => {
       void loadOverview();
@@ -582,6 +635,12 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
     });
 
     if (isTauriRuntime()) {
+      void listen<number>('shelf-updated', () => {
+        void refreshShelf();
+      }).then((fn) => {
+        unlistenShelf = fn;
+      });
+
       void listen<boolean>('desktop-icons-visibility', (event) => {
         setDesktopIconsHidden(event.payload);
       }).then((fn) => {
@@ -605,15 +664,21 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
             setIsDragOver(false);
             if (payload.paths.length > 0) {
               try {
-                const res = await organizeDroppedFiles(payload.paths);
-                if (res.skippedCount > 0) {
-                  showToast(`已归类 ${res.movedCount} 项，跳过 ${res.skippedCount} 项受保护文件`);
+                if (activeTabRef.current === 'shelf') {
+                  const next = await addShelfItems(payload.paths);
+                  setShelfItems(next);
+                  showToast(`已暂存 ${payload.paths.length} 项到中转篮`);
                 } else {
-                  showToast(`已自动归类 ${res.movedCount} 项文件`);
+                  const res = await organizeDroppedFiles(payload.paths);
+                  if (res.skippedCount > 0) {
+                    showToast(`已归类 ${res.movedCount} 项，跳过 ${res.skippedCount} 项受保护文件`);
+                  } else {
+                    showToast(`已自动归类 ${res.movedCount} 项文件`);
+                  }
+                  void loadOverview();
                 }
-                void loadOverview();
               } catch (err) {
-                showToast(err instanceof Error ? err.message : '拖入归类失败');
+                showToast(err instanceof Error ? err.message : '拖入处理失败');
               }
             }
           }
@@ -628,6 +693,7 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
       unlistenDrop?.();
       unlistenPanelDrag?.();
       unlistenIconsVis?.();
+      unlistenShelf?.();
     };
   }, []);
 
@@ -1177,9 +1243,130 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
     e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
   };
 
+  const activeCustomFolder = useMemo(() => {
+    if (!activeZone.startsWith('custom:') || !overview) return null;
+    const id = activeZone.slice(7);
+    return overview.config.customFolders.find((f) => f.id === id) ?? null;
+  }, [activeZone, overview]);
+
+  const currentZoneLabel = activeCustomFolder
+    ? activeCustomFolder.name
+    : activeZone === 'downloads'
+      ? '下载'
+      : '桌面';
+
+  const activeTheme: ThemePreset = (draftConfig?.themePreset ??
+    overview?.config.themePreset ??
+    'galaxy') as ThemePreset;
+
+  const handleOpenDiskCleanup = async () => {
+    setShowDiskCleanup(true);
+    setLoadingDiskCleanup(true);
+    try {
+      const data = await scanDiskCleanup(activeZone);
+      setDiskInsights(data);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '磁盘瘦身扫描失败');
+    } finally {
+      setLoadingDiskCleanup(false);
+    }
+  };
+
+  const handleTrashFromCleanup = async (paths: string[]) => {
+    if (paths.length === 0) return;
+    setCleaningDisk(true);
+    try {
+      const count = await trashItems(paths);
+      showToast(`已移至废纸篓 ${count} 项`);
+      await loadOverview();
+      const refreshed = await scanDiskCleanup(activeZone);
+      setDiskInsights(refreshed);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '清理失败');
+    } finally {
+      setCleaningDisk(false);
+    }
+  };
+
+  const handleAddCustomFolder = async () => {
+    try {
+      const updated = await pickCustomFolder();
+      if (!updated) return;
+      const newest = updated.customFolders[updated.customFolders.length - 1];
+      if (newest) {
+        setActiveZone(`custom:${newest.id}`);
+        setActiveTab('normal');
+        showToast(`已添加监控目录：${newest.name}`);
+      }
+      await loadOverview();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '添加目录失败');
+    }
+  };
+
+  const handleRemoveCustomFolder = async (e: React.MouseEvent, id: string, name: string) => {
+    e.stopPropagation();
+    try {
+      await removeCustomFolder(id);
+      if (activeZone === `custom:${id}`) {
+        setActiveZone('desktop');
+      }
+      showToast(`已移除目录：${name}`);
+      await loadOverview();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '移除目录失败');
+    }
+  };
+
+  const handleCopyShelf = async (paths?: string[]) => {
+    try {
+      const n = await copyShelfToClipboard(paths);
+      showToast(`已复制 ${n} 项文件，可直接在微信/邮件/访达中 ⌘V 粘贴`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '复制文件失败');
+    }
+  };
+
+  const handleOrganizeShelf = async () => {
+    try {
+      const res = await organizeShelfItems();
+      showToast(`已自动归类 ${res.movedCount} 项暂存文件`);
+      await refreshShelf();
+      await loadOverview();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '归类暂存文件失败');
+    }
+  };
+
+  const handleToggleOrbDropMode = async () => {
+    try {
+      const next = await toggleOrbDropMode();
+      showToast(
+        next === 'shelf'
+          ? '拖入小狗已切换为「暂存中转篮」模式'
+          : '拖入小狗已切换为「自动归类」模式'
+      );
+      await loadOverview();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '切换模式失败');
+    }
+  };
+
+  const handleSelectTheme = async (preset: ThemePreset) => {
+    if (!draftConfig) return;
+    const next = { ...draftConfig, themePreset: preset };
+    setDraftConfig(next);
+    try {
+      await updateConfig(next);
+      await loadOverview();
+    } catch {
+      // 忽略瞬时保存失败
+    }
+  };
+
   return (
     <div
-      className={`relative w-full h-full flex rounded-[var(--radius-lg)] apple-glass-panel text-[var(--text-primary)] overflow-hidden ${
+      className={`relative w-full h-full flex rounded-[var(--radius-lg)] apple-glass-panel theme-${activeTheme} text-[var(--text-primary)] overflow-hidden ${
         isPanelDragging ? 'panel-dragging' : ''
       }`}
     >
@@ -1191,10 +1378,20 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
       {isDragOver && (
         <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-black/65 backdrop-blur-md border border-dashed border-white/45 rounded-[var(--radius-lg)] pointer-events-none">
           <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center mb-3">
-            <Sparkles className="w-6 h-6 text-white" />
+            {activeTab === 'shelf' ? (
+              <Inbox className="w-6 h-6 text-sky-300" />
+            ) : (
+              <Sparkles className="w-6 h-6 text-white" />
+            )}
           </div>
-          <p className="text-sm font-semibold text-white">松手即可自动分类归档</p>
-          <p className="text-xs text-white/65 mt-1">受保护文件将被自动跳过</p>
+          <p className="text-sm font-semibold text-white">
+            {activeTab === 'shelf' ? '松手即可暂存到中转篮' : '松手即可自动分类归档'}
+          </p>
+          <p className="text-xs text-white/65 mt-1">
+            {activeTab === 'shelf'
+              ? '支持跨屏幕一键 ⌘V 粘贴到微信/邮件/访达'
+              : '受保护文件将被自动跳过'}
+          </p>
         </div>
       )}
 
@@ -1215,11 +1412,22 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
         </div>
 
         <div className="flex-1 overflow-y-auto no-scrollbar px-2 pb-3 space-y-4">
-          {/* 位置分区 */}
+          {/* 位置分区（内置桌面/下载 + 自定义监控目录 + 中转篮 + 受保护） */}
           <div className="space-y-1">
-            <p className="px-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              位置
-            </p>
+            <div className="flex items-center justify-between px-2 pb-0.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                位置
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleAddCustomFolder()}
+                title="添加自定义监控目录"
+                aria-label="添加自定义监控目录"
+                className="p-0.5 rounded-md text-[var(--text-muted)] hover:text-white hover:bg-white/12 transition-colors cursor-pointer"
+              >
+                <FolderPlus className="w-3 h-3" />
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -1260,6 +1468,67 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
               <span className="text-[11px] tabular-nums opacity-75">
                 {overview ? overview.downloadsCount : '—'}
               </span>
+            </button>
+
+            {/* 自定义监控目录列表 */}
+            {overview?.config.customFolders.map((folder) => {
+              const zoneKey = `custom:${folder.id}` as FileZone;
+              const active = activeZone === zoneKey && activeTab === 'normal';
+              const cnt = overview.customCounts?.[folder.id] ?? 0;
+              return (
+                <button
+                  key={folder.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveZone(zoneKey);
+                    setActiveTab('normal');
+                  }}
+                  title={folder.path}
+                  className={`group sidebar-nav-item starlight-hover-card w-full flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-[10px] border text-xs cursor-pointer ${
+                    active
+                      ? 'bg-white/[0.14] border-white/[0.18] text-white font-semibold'
+                      : 'border-transparent text-[var(--text-secondary)] hover:text-white hover:bg-white/[0.08]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2 truncate min-w-0">
+                    <FolderOpen className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
+                    <span className="truncate">{folder.name}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 shrink-0">
+                    <span className="text-[11px] tabular-nums opacity-75 group-hover:hidden">
+                      {cnt}
+                    </span>
+                    <span
+                      role="button"
+                      tabIndex={-1}
+                      onClick={(e) => void handleRemoveCustomFolder(e, folder.id, folder.name)}
+                      title="移除此目录"
+                      className="hidden group-hover:inline-flex p-0.5 rounded hover:bg-white/15 text-white/60 hover:text-white"
+                    >
+                      <X className="w-3 h-3" />
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('shelf');
+                setSelectedCategory('all');
+              }}
+              className={`sidebar-nav-item starlight-hover-card w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-[10px] border text-xs cursor-pointer ${
+                activeTab === 'shelf'
+                  ? 'bg-sky-400/18 border-sky-300/35 text-sky-200 font-semibold'
+                  : 'border-transparent text-[var(--text-secondary)] hover:text-white hover:bg-white/[0.08]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <Inbox className="w-3.5 h-3.5 shrink-0 text-sky-300" />
+                <span>中转篮</span>
+              </span>
+              <span className="text-[11px] tabular-nums opacity-80">{shelfItems.length}</span>
             </button>
 
             <button
@@ -1381,11 +1650,11 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
             <PanelLeft className="w-3.5 h-3.5" />
           </button>
           <h1 className="text-[14px] font-semibold tracking-tight truncate pointer-events-none">
-            {activeTab === 'protected'
-              ? '受保护'
-              : activeZone === 'downloads'
-                ? '下载'
-                : '桌面'}
+            {activeTab === 'shelf'
+              ? '中转篮'
+              : activeTab === 'protected'
+                ? '受保护'
+                : currentZoneLabel}
           </h1>
           {selectedCategory !== 'all' && (
             <span className="px-2 py-0.5 rounded-full bg-white/[0.09] text-[10px] text-[var(--text-secondary)] pointer-events-none shrink-0">
@@ -1397,6 +1666,15 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
         </div>
 
         <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => void handleOpenDiskCleanup()}
+            title="重复文件查重与大文件排行（磁盘瘦身）"
+            aria-label="磁盘瘦身与查重"
+            className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-white hover:bg-[var(--bg-hover)] transition-colors duration-150 cursor-pointer"
+          >
+            <HardDrive className="w-3.5 h-3.5" />
+          </button>
           <button
             type="button"
             onClick={() => void handleToggleDesktopIcons()}
@@ -1675,6 +1953,70 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
             </label>
           </div>
 
+          {/* 整理成就统计（累计整理 / 清理 / 释放空间） */}
+          <div className="grid grid-cols-3 gap-2 pb-1 border-b border-white/[0.08]">
+            <div className="rounded-xl bg-white/[0.05] border border-white/10 px-2.5 py-2">
+              <div className="flex items-center gap-1 text-[10px] text-[var(--text-muted)]">
+                <Trophy className="w-3 h-3 text-amber-300" />
+                累计整理
+              </div>
+              <p className="text-[14px] font-semibold text-white tabular-nums mt-0.5">
+                {overview?.config.stats.totalOrganizedFiles ?? 0}{' '}
+                <span className="text-[10px] font-normal text-[var(--text-muted)]">项</span>
+              </p>
+            </div>
+            <div className="rounded-xl bg-white/[0.05] border border-white/10 px-2.5 py-2">
+              <div className="flex items-center gap-1 text-[10px] text-[var(--text-muted)]">
+                <Trash2 className="w-3 h-3 text-rose-300" />
+                累计清理
+              </div>
+              <p className="text-[14px] font-semibold text-white tabular-nums mt-0.5">
+                {overview?.config.stats.totalCleanedFiles ?? 0}{' '}
+                <span className="text-[10px] font-normal text-[var(--text-muted)]">项</span>
+              </p>
+            </div>
+            <div className="rounded-xl bg-white/[0.05] border border-white/10 px-2.5 py-2">
+              <div className="flex items-center gap-1 text-[10px] text-[var(--text-muted)]">
+                <HardDrive className="w-3 h-3 text-sky-300" />
+                已释放空间
+              </div>
+              <p className="text-[14px] font-semibold text-sky-200 tabular-nums mt-0.5 truncate">
+                {formatBytes(overview?.config.stats.totalFreedBytes ?? 0)}
+              </p>
+            </div>
+          </div>
+
+          {/* 流光主题皮肤切换（4 套预设，实时预览生效） */}
+          <div className="space-y-1.5 pb-1 border-b border-white/[0.08]">
+            <span className="text-[var(--text-secondary)] font-medium flex items-center gap-1.5">
+              <Palette className="w-3.5 h-3.5 text-sky-300" />
+              流光主题皮肤
+            </span>
+            <div className="grid grid-cols-4 gap-1.5">
+              {THEME_OPTIONS.map((opt) => {
+                const selected = draftConfig.themePreset === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => void handleSelectTheme(opt.key)}
+                    className={`flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-[10px] border text-[11px] transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-white/18 border-white/35 text-white font-semibold'
+                        : 'bg-white/[0.04] border-white/10 text-[var(--text-secondary)] hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ background: opt.dot }}
+                    />
+                    <span className="truncate">{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* 自定义关键词 → 专属文件夹映射 */}
           <div className="space-y-1.5 pt-1 border-t border-white/[0.08]">
             <span className="text-[var(--text-secondary)] font-medium block">
@@ -1883,11 +2225,138 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
           style={{ contain: 'strict' }}
           className="w-full h-full overflow-y-auto custom-scrollbar px-3.5 pb-6"
         >
-        {isZoneSwitching ? (
+        {activeTab === 'shelf' ? (
+          <div className="space-y-3 py-1">
+            <div className="rounded-xl bg-sky-400/10 border border-sky-300/25 px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[12px] font-semibold text-sky-100">
+                  小狗衔物 · 跨屏文件中转站
+                </p>
+                <p className="text-[10.5px] text-sky-200/75 mt-0.5">
+                  当前拖入小狗：
+                  <strong>
+                    {overview?.config.orbDropMode === 'shelf' ? '暂存中转篮' : '自动归类'}
+                  </strong>
+                  （也可右键小狗随时切换）
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleToggleOrbDropMode()}
+                className="shrink-0 px-2.5 py-1 rounded-full bg-white/14 hover:bg-white/22 border border-white/20 text-[11px] text-white font-medium cursor-pointer"
+              >
+                切换模式
+              </button>
+            </div>
+
+            {shelfItems.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyShelf()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white text-black text-[11.5px] font-semibold hover:bg-white/90 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  复制全部文件（⌘V 粘贴到微信/访达）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleOrganizeShelf()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/12 hover:bg-white/20 text-white text-[11.5px] font-medium cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  一键归类
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void clearShelf().then(() => {
+                      setShelfItems([]);
+                      showToast('已清空中转篮');
+                    })
+                  }
+                  className="ml-auto inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] text-[var(--text-muted)] hover:text-white hover:bg-white/10 cursor-pointer"
+                >
+                  清空
+                </button>
+              </div>
+            )}
+
+            {shelfItems.length === 0 ? (
+              <div className="py-12 flex flex-col items-center justify-center text-center gap-2.5">
+                <div className="w-11 h-11 rounded-2xl bg-sky-400/12 border border-sky-300/25 flex items-center justify-center">
+                  <Inbox className="w-5 h-5 text-sky-300" />
+                </div>
+                <p className="text-[12.5px] text-white/90 font-medium">中转篮暂时为空</p>
+                <p className="text-[11px] text-[var(--text-muted)] max-w-[260px] leading-relaxed">
+                  把任意文件直接拖到此界面，或切换小狗为「暂存中转篮」模式后拖给小狗，切屏后一键复制粘贴发给微信/邮件
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {shelfItems.map((sItem) => (
+                  <div
+                    key={sItem.path}
+                    className="group starlight-hover-card flex items-center gap-3 px-3 py-2 rounded-[13px] border border-white/10 bg-white/[0.04] hover:bg-white/[0.08]"
+                  >
+                    <FileTypeBadge
+                      category={sItem.category}
+                      isProtected={false}
+                      path={sItem.path}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[12.5px] font-medium text-white truncate">{sItem.name}</p>
+                      <p className="text-[10.5px] text-[var(--text-muted)] truncate">
+                        {sItem.categoryLabel}
+                        {!sItem.isDir && ` · ${formatBytes(sItem.size)}`}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyShelf([sItem.path])}
+                        title="复制此文件 (⌘V)"
+                        className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-white hover:bg-white/10 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void openItem(sItem.path)}
+                        title="打开"
+                        className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-white hover:bg-white/10 cursor-pointer"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void revealInFinder(sItem.path)}
+                        title="在访达中显示"
+                        className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-white hover:bg-white/10 cursor-pointer"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void removeShelfItem(sItem.path).then((next) => setShelfItems(next))
+                        }
+                        title="移出中转篮"
+                        className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--accent-danger)] hover:bg-[var(--accent-danger-bg)] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : isZoneSwitching ? (
           <div className="space-y-2 px-1 pt-2 animate-item-in">
             <div className="flex items-center gap-2 px-2 pb-1 text-xs text-[var(--text-secondary)]">
               <RefreshCw className="w-3.5 h-3.5 animate-spin text-sky-300" />
-              <span>正在读取{activeZone === 'downloads' ? '下载' : '桌面'}目录...</span>
+              <span>正在读取{currentZoneLabel}目录...</span>
             </div>
             {[0, 1, 2, 3, 4].map((idx) => (
               <div
@@ -2125,6 +2594,19 @@ export const DeskPanel: React.FC<DeskPanelProps> = ({ onClosePreview }) => {
         </div>
       )}
       </div>
+
+      {/* 磁盘瘦身：重复文件查重与大文件排行弹窗 */}
+      {showDiskCleanup && (
+        <DiskCleanupModal
+          zoneLabel={currentZoneLabel}
+          loading={loadingDiskCleanup}
+          insights={diskInsights}
+          cleaning={cleaningDisk}
+          onClose={() => setShowDiskCleanup(false)}
+          onTrashPaths={handleTrashFromCleanup}
+          onQuickLook={(item) => setQuickLookItem(item)}
+        />
+      )}
 
       {/* 整理预览弹窗 */}
       {preview && (

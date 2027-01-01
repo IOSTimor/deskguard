@@ -20,6 +20,38 @@ pub struct KeywordRule {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CustomFolder {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizeStats {
+    #[serde(default)]
+    pub total_organized_files: u64,
+    #[serde(default)]
+    pub total_cleaned_files: u64,
+    #[serde(default)]
+    pub total_freed_bytes: u64,
+    #[serde(default)]
+    pub total_organize_runs: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShelfItem {
+    pub path: String,
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub category: String,
+    pub category_label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppConfig {
     #[serde(default = "default_archive_dir_name")]
     pub archive_dir_name: String,
@@ -47,6 +79,22 @@ pub struct AppConfig {
     pub launch_at_login: bool,
     #[serde(default)]
     pub orb_position: Option<WindowPosition>,
+    #[serde(default)]
+    pub custom_folders: Vec<CustomFolder>,
+    #[serde(default = "default_orb_drop_mode")]
+    pub orb_drop_mode: String,
+    #[serde(default = "default_theme_preset")]
+    pub theme_preset: String,
+    #[serde(default)]
+    pub stats: OrganizeStats,
+}
+
+fn default_orb_drop_mode() -> String {
+    "organize".to_string()
+}
+
+fn default_theme_preset() -> String {
+    "galaxy".to_string()
 }
 
 fn default_auto_organize_delay_secs() -> u64 {
@@ -86,6 +134,10 @@ impl Default for AppConfig {
             hide_dock_icon: false,
             launch_at_login: false,
             orb_position: None,
+            custom_folders: Vec::new(),
+            orb_drop_mode: default_orb_drop_mode(),
+            theme_preset: default_theme_preset(),
+            stats: OrganizeStats::default(),
         }
     }
 }
@@ -124,6 +176,7 @@ pub struct WindowSyncState {
 pub struct AppState {
     pub config: Mutex<AppConfig>,
     pub history: Mutex<Vec<OrganizeBatch>>,
+    pub shelf: Mutex<Vec<ShelfItem>>,
     pub window_sync: Mutex<WindowSyncState>,
     pub anim_generation: AtomicU64,
     pub auto_organize_gen: AtomicU64,
@@ -137,10 +190,16 @@ impl AppState {
             .unwrap_or_default();
         let history = Self::read_json::<Vec<OrganizeBatch>>(&data_dir.join("history.json"))
             .unwrap_or_default();
+        let shelf = Self::read_json::<Vec<ShelfItem>>(&data_dir.join("shelf.json"))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|item| PathBuf::from(&item.path).exists())
+            .collect();
 
         Self {
             config: Mutex::new(config),
             history: Mutex::new(history),
+            shelf: Mutex::new(shelf),
             window_sync: Mutex::new(WindowSyncState::default()),
             anim_generation: AtomicU64::new(0),
             auto_organize_gen: AtomicU64::new(0),
@@ -167,5 +226,13 @@ impl AppState {
         let content = serde_json::to_string_pretty(history)
             .map_err(|e| format!("序列化历史记录失败: {}", e))?;
         fs::write(path, content).map_err(|e| format!("写入历史记录失败: {}", e))
+    }
+
+    pub fn save_shelf(&self, items: &[ShelfItem]) -> Result<(), String> {
+        let _ = fs::create_dir_all(&self.data_dir);
+        let path = self.data_dir.join("shelf.json");
+        let content = serde_json::to_string_pretty(items)
+            .map_err(|e| format!("序列化中转篮失败: {}", e))?;
+        fs::write(path, content).map_err(|e| format!("写入中转篮失败: {}", e))
     }
 }
