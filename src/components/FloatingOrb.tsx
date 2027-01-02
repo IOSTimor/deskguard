@@ -46,7 +46,6 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
   const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
   const didDragRef = useRef<boolean>(false);
   const lastDragAtRef = useRef<number>(0);
-  const clickTimestampsRef = useRef<number[]>([]);
   const feedbackTimerRef = useRef<number | null>(null);
   const dockTimerRef = useRef<number | null>(null);
   const dropModeRef = useRef<OrbDropMode>('organize');
@@ -236,22 +235,21 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
     pointerStartRef.current = null;
   };
 
+  const handleEarClick = (_side: 'left' | 'right', e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (didDragRef.current || Date.now() - lastDragAtRef.current < 220) {
+      didDragRef.current = false;
+      return;
+    }
+    playCharmingPuppyBark();
+    showFeedback('汪汪~');
+  };
+
   const handleClick = async () => {
     if (didDragRef.current || Date.now() - lastDragAtRef.current < 220) {
       didDragRef.current = false;
       return;
     }
-
-    // 750ms 内连续点击 3 次触发迷人柴犬「汪汪~」叫声与开心摇尾彩蛋
-    const now = Date.now();
-    const recent = [...clickTimestampsRef.current.filter((t) => now - t <= 750), now];
-    if (recent.length >= 3) {
-      clickTimestampsRef.current = [];
-      playCharmingPuppyBark();
-      showFeedback('汪汪~');
-      return;
-    }
-    clickTimestampsRef.current = recent;
 
     if (isTauriRuntime()) {
       await togglePanel();
@@ -284,7 +282,7 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
         }}
         onPointerEnter={() => setIsHovered(true)}
         onPointerLeave={() => setIsHovered(false)}
-        title={`共 ${itemCount} 项｜左键开关｜右键菜单｜拖入${dropMode === 'shelf' ? '暂存中转篮' : '自动归类'}`}
+        title={`共 ${itemCount} 项｜点身体开关｜点耳朵听奶狗叫｜右键菜单｜拖入${dropMode === 'shelf' ? '暂存中转篮' : '自动归类'}`}
         className={[
           'relative w-[76px] h-[80px] rounded-2xl flex items-center justify-center',
           'transition-transform duration-200 ease-out cursor-grab active:cursor-grabbing',
@@ -304,6 +302,7 @@ export const FloatingOrb: React.FC<FloatingOrbProps> = ({ onPreviewClick }) => {
           count={itemCount}
           feedback={dropFeedback}
           glidePose={glidePose}
+          onEarClick={handleEarClick}
         />
       </button>
     </div>

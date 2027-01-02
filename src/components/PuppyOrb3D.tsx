@@ -14,15 +14,23 @@ interface PuppyOrb3DProps {
   count: number;
   feedback?: string | null;
   glidePose?: PuppyGlidePose | null;
+  onEarClick?: (side: 'left' | 'right', e: React.MouseEvent) => void;
 }
 
 /**
  * 3D 质感动态小狗悬浮图标：
  * - 多层径向/高光渐变塑造立体毛发与圆润体积感
  * - 双爪轻轻搭在 3D 珍珠象牙小骨头铭牌上，直接雕刻展示桌面文件数量（告别生硬的数字角标）
- * - 飞行时支持实时方向感知 3D 侧倾压弯、失重上浮投影收缩与微光雾晕
+ * - 点击左右耳朵触发真实软萌小奶狗叫声与撒娇互动
+ * - 飞行时支持实时方向感知 3D 侧倾压弯、失重上浮投影收缩
  */
-export const PuppyOrb3D: React.FC<PuppyOrb3DProps> = ({ mood, count, feedback, glidePose }) => {
+export const PuppyOrb3D: React.FC<PuppyOrb3DProps> = ({
+  mood,
+  count,
+  feedback,
+  glidePose,
+  onEarClick,
+}) => {
   const isExcited = mood === 'dragOver' || mood === 'happy';
   const isFlying = mood === 'flying';
   const isHover = mood === 'hover';
@@ -176,8 +184,15 @@ export const PuppyOrb3D: React.FC<PuppyOrb3DProps> = ({ mood, count, feedback, g
 
           {/* 头部组 */}
           <g className="puppy-head" style={{ transformOrigin: '60px 60px' }}>
-            {/* 左耳 */}
-            <g className="puppy-ear-left" style={{ transformOrigin: '34px 34px' }}>
+            {/* 左耳（点击耳朵触发小奶狗软萌叫声） */}
+            <g
+              className="puppy-ear-left cursor-pointer"
+              style={{ transformOrigin: '34px 34px' }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onEarClick?.('left', e);
+              }}
+            >
               <path
                 d="M 24 40 C 19 20, 29 8, 42 18 L 46 34 Z"
                 fill="url(#puppyEarOuter)"
@@ -186,10 +201,18 @@ export const PuppyOrb3D: React.FC<PuppyOrb3DProps> = ({ mood, count, feedback, g
                 strokeLinejoin="round"
               />
               <path d="M 27 35 C 25 23, 31 16, 39 22 L 41 32 Z" fill="url(#puppyEarInner)" />
+              <circle cx="33" cy="23" r="15" fill="transparent" />
             </g>
 
-            {/* 右耳 */}
-            <g className="puppy-ear-right" style={{ transformOrigin: '86px 34px' }}>
+            {/* 右耳（点击耳朵触发小奶狗软萌叫声） */}
+            <g
+              className="puppy-ear-right cursor-pointer"
+              style={{ transformOrigin: '86px 34px' }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onEarClick?.('right', e);
+              }}
+            >
               <path
                 d="M 96 40 C 101 20, 91 8, 78 18 L 74 34 Z"
                 fill="url(#puppyEarOuter)"
@@ -198,6 +221,7 @@ export const PuppyOrb3D: React.FC<PuppyOrb3DProps> = ({ mood, count, feedback, g
                 strokeLinejoin="round"
               />
               <path d="M 93 35 C 95 23, 89 16, 81 22 L 79 32 Z" fill="url(#puppyEarInner)" />
+              <circle cx="87" cy="23" r="15" fill="transparent" />
             </g>
 
             {/* 3D 圆润脑袋主体 */}
